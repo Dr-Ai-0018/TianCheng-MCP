@@ -28,7 +28,7 @@ def run_script(tmp_path: Path, body: str):
     return json.loads(result.stdout)
 
 
-@pytest.mark.parametrize("page", ["main", "proxy", "profile", "key", "commands", "policy", "agents", "environment", "media", "records"])
+@pytest.mark.parametrize("page", ["main", "proxy", "profile", "key", "commands", "policy", "agents", "agent_profiles", "environment", "media", "records", "persistence"])
 @pytest.mark.parametrize("size", [(100, 30), (140, 40), (80, 24), (60, 20)])
 def test_frame_scrolls_and_keeps_help_inside_window(tmp_path: Path, page: str, size):
     width, height = size
@@ -56,18 +56,19 @@ ConvertTo-Json -InputObject $checks -Depth 5
 def test_keyboard_mapping_and_text_fallback(tmp_path: Path):
     result = run_script(tmp_path, """
 $items=@(Get-TuiMenuItems main)
+$p=[array]::IndexOf(@($items | ForEach-Object Key), 'P')
 $results=@(
     (Resolve-TuiKey UpArrow '' 0 $items),
     (Resolve-TuiKey DownArrow '' ($items.Count-1) $items),
     (Resolve-TuiKey End '' 0 $items),
     (Resolve-TuiKey Home '' 14 $items),
-    (Resolve-TuiKey Enter '' 9 $items),
-    (Resolve-TuiKey Escape '' 9 $items),
+    (Resolve-TuiKey Enter '' $p $items),
+    (Resolve-TuiKey Escape '' $p $items),
     (Resolve-TuiKey P 'p' 0 $items),
-    (Resolve-TuiKey H 'h' 9 $items),
-    (Resolve-TuiKey R 'r' 9 $items),
-    (Resolve-TuiKey Z 'z' 9 $items),
-    (Resolve-TuiKey V 'v' 9 $items)
+    (Resolve-TuiKey H 'h' $p $items),
+    (Resolve-TuiKey R 'r' $p $items),
+    (Resolve-TuiKey Z 'z' $p $items),
+    (Resolve-TuiKey V 'v' $p $items)
 )
 @{keys=$results; rich=(Test-TuiConsole); item_count=$items.Count} | ConvertTo-Json -Depth 5
 """)
@@ -175,6 +176,76 @@ $output=@(Invoke-TuiProbeProcess -FilePath '{quoted}' -Arguments @('tunnel'))
 @{{text=($output -join "`n")}} | ConvertTo-Json
 """)
     assert json.loads(result["text"]) == ["tunnel"]
+
+
+def test_background_refresh_coalesces_and_cancels_the_old_probe(tmp_path: Path):
+    slow = tmp_path / "slow.ps1"
+    slow.write_text("Start-Sleep -Seconds 10; 'old-result'", encoding="utf-8")
+    fast = tmp_path / "fast.ps1"
+    fast.write_text("'new-result'", encoding="utf-8")
+    quote = lambda path: str(path).replace("'", "''")
+    result = run_script(tmp_path, f"""
+$slot=New-TuiSnapshot
+$slot.Value='last-result'
+$slot.ReadAt=[DateTime]::UtcNow
+$clock=[Diagnostics.Stopwatch]::StartNew()
+Update-TuiSnapshot $slot '{quote(slow)}' @() {{ param($text) $text.Trim() }}
+$before=$clock.ElapsedMilliseconds
+$first=$slot.Probe.Process.Id
+1..5 | ForEach-Object {{
+    Request-TuiSnapshot $slot
+    Update-TuiSnapshot $slot '{quote(slow)}' @() {{ param($text) $text.Trim() }}
+}}
+$unchanged=$first -eq $slot.Probe.Process.Id
+$oldValue=$slot.Value
+Suspend-TuiSnapshot $slot
+while (Test-TuiSnapshotPending $slot) {{
+    Update-TuiSnapshot $slot '{quote(fast)}' @() {{ param($text) $text.Trim() }}
+    Start-Sleep -Milliseconds 10
+}}
+@{{ initial_ms=$before; coalesced=$unchanged; old_value=$oldValue; new_value=$slot.Value;
+    stopped=($null -eq (Get-Process -Id $first -ErrorAction SilentlyContinue)) }} | ConvertTo-Json
+""")
+    assert result["initial_ms"] < 2_000
+    assert result["coalesced"] and result["stopped"]
+    assert result["old_value"] == "last-result"
+    assert result["new_value"] == "new-result"
+
+
+def test_action_target_requires_new_confirmation_when_default_changes(tmp_path: Path):
+    result = run_script(tmp_path, """
+. (Join-Path $args[0] 'tc.ps1') -Action info -Json -NoUserEnvironment | Out-Null
+function Get-LauncherConfig { @{ defaultProfile='new-profile' } }
+function Get-ProfileRecord { return $null }
+$context=New-TuiMainStatus
+$context.Scope=Get-TuiProfileScope @{defaultProfile='old-profile'} 'old-profile'
+$target=Get-TuiActionTarget $context
+@{ target=$target; notice=$context.Notice; refresh=$context.Config.Requested } | ConvertTo-Json
+""")
+    assert result["target"] is None
+    assert "已变化" in result["notice"]
+    assert result["refresh"]
+
+
+def test_combined_probe_matches_managed_processes_without_exposing_argv(tmp_path: Path):
+    result = run_script(tmp_path, """
+function Get-CimInstance {
+    param($Type, $Filter, $Property)
+    @(
+        [pscustomobject]@{Name='tunnel-client.exe'; ExecutablePath='C:/tc/tunnel-client.exe';
+            CommandLine='tunnel-client.exe run --profile T1 SECRET-argv'; ProcessId=11}
+        [pscustomobject]@{Name='tunnel-client.exe'; ExecutablePath='C:/other/tunnel-client.exe';
+            CommandLine='tunnel-client.exe run --profile other'; ProcessId=12}
+        [pscustomobject]@{Name='python.exe'; ExecutablePath='C:/base/python.exe';
+            CommandLine='"C:\\tc env\\python.exe" -m tiancheng_mcp.tunnel_supervisor --profile=S1 SECRET-argv'; ProcessId=13}
+        [pscustomobject]@{Name='python.exe'; ExecutablePath='C:/base/python.exe';
+            CommandLine='"C:\\other env\\python.exe" -m tiancheng_mcp.tunnel_supervisor --profile=other'; ProcessId=14}
+    )
+}
+& (Join-Path $args[0] 'scripts/tui/probe-processes.ps1') managed 'C:/tc/tunnel-client.exe' 'C:/tc env/python.exe'
+""")
+    assert sorted(result["profiles"]) == ["S1", "T1"]
+    assert "SECRET-argv" not in json.dumps(result)
 
 
 @pytest.mark.parametrize("size", [(59, 19), (79, 23), (139, 39)])
@@ -291,7 +362,7 @@ for ($i=0;$i -lt $frame.Count;$i++) {
 """)
     assert result["rows"] == 79
     assert result["distance"] == 3
-    assert result["help"] < 30
+    assert result["help"] < 31  # main menu rows + header; grows by one per main item
 
 
 @pytest.mark.parametrize("page", ["main", "doctor", "status"])

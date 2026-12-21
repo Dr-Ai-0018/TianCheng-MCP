@@ -44,6 +44,12 @@
         "Help": "打开正在运行的本机客户端 UI，不是 Platform 创建页面。"
       },
       {
+        "Key": "W",
+        "Group": "运行与连接",
+        "Label": "网页桥接（Work 模式）",
+        "Help": "不经 OpenAI Tunnel：tc HTTP + frp + nginx，按 IP 临时批准并校验密钥。"
+      },
+      {
         "Key": "6",
         "Group": "配置与权限",
         "Label": "Profile 与权限模式",
@@ -70,8 +76,8 @@
       {
         "Key": "N",
         "Group": "配置与权限",
-        "Label": "执行环境",
-        "Help": "选择最小、基础或兼容透传；管理额外变量名称，保存后重启。"
+        "Label": "环境变量与执行环境",
+        "Help": "独立配置 MCP / Agent 变量路由，以及普通命令的环境等级和白名单。"
       },
       {
         "Key": "F",
@@ -89,7 +95,7 @@
         "Key": "E",
         "Group": "工具与维护",
         "Label": "Agent 与历史来源",
-        "Help": "管理历史 metadata 来源；真实 smoke 需要确认且消耗额度。"
+          "Help": "管理 Agent profile、凭据绑定与历史来源；真实 smoke 另需确认。"
       },
       {
         "Key": "O",
@@ -98,10 +104,22 @@
         "Help": "本机查询持久时间线、结果及记录质量；不启动服务或取消任务。"
       },
       {
+        "Key": "S",
+        "Group": "工具与维护",
+        "Label": "任务持久化",
+        "Help": "配置重启历史与保留预算；只读查看已保存的 ID，不恢复进程或审批。"
+      },
+      {
         "Key": "A",
         "Group": "工具与维护",
         "Label": "启动设置",
         "Help": "配置程序路径、健康地址、等待时间、自动恢复和连接 TTL。"
+      },
+      {
+        "Key": "G",
+        "Group": "工具与维护",
+        "Label": "统一设置总览",
+        "Help": "只读聚合所有设置的当前来源、下次启动值、风险和生效方式。"
       },
       {
         "Key": "B",
@@ -115,6 +133,16 @@
       "Exit": "退出",
       "Title": "首页"
     }
+  },
+  "settings": {
+    "items": [
+      {"Key": "1", "Group": "查看设置", "Label": "按分类浏览", "Help": "在统一目录中按连接、Agent、权限、媒体、记录和诊断分类查看。"},
+      {"Key": "2", "Group": "查看设置", "Label": "搜索设置", "Help": "按中文名称、设置 ID 或说明搜索，不修改配置。"},
+      {"Key": "3", "Group": "查看设置", "Label": "解释设置", "Help": "查看来源、作用域、风险、依赖和生效时机。"},
+      {"Key": "4", "Group": "状态与校验", "Label": "查看待重启差异", "Help": "比较 active 与 next_start；无法查询运行值时明确显示未知。"},
+      {"Key": "5", "Group": "状态与校验", "Label": "校验当前设置", "Help": "只读校验已有配置，不写文件、不重启服务。"}
+    ],
+    "info": {"Note": "这是统一查看入口；修改仍从对应安全域进入，后续再接预览提交。", "Exit": "返回", "Title": "统一设置中心"}
   },
   "proxy": {
     "items": [
@@ -408,13 +436,30 @@
         "Group": "真实运行检查",
         "Label": "Agent smoke",
         "Help": "真实 CLI/模型检查，需要确认词，会消耗模型额度。"
+      },
+      {
+        "Key": "8",
+        "Group": "Agent 配置",
+        "Label": "管理 Agent profile",
+        "Help": "查看、新增、编辑、启停与删除 Agent profile，并配置凭据变量路由，无需编辑 JSON。"
       }
     ],
     "info": {
-      "Note": "来源只索引 metadata；Agent 运行另需 DEV、原生 CLI 和登录态。",
+      "Note": "8 管理 Agent profile；主菜单 6 是 Tunnel Profile。保存配置后需重启。",
       "Exit": "返回",
       "Title": "Agent 与历史来源"
     }
+  },
+  "agent_profiles": {
+    "items": [
+      {"Key": "1", "Group": "检查", "Label": "查看 profile 与凭据状态", "Help": "列出内置和本机注册、认证与变量投递状态；不显示 Key，不请求模型。"},
+      {"Key": "2", "Group": "管理", "Label": "新增 Agent profile", "Help": "注册 Codex、Claude Code 或 Pi；在同一表单绑定原生配置、Key 名和变量路由。"},
+      {"Key": "3", "Group": "管理", "Label": "编辑 Agent profile", "Help": "保留未修改的高级设置；更换 Key 时清理旧变量对本 profile 的路由引用。"},
+      {"Key": "4", "Group": "管理", "Label": "启用 / 禁用 Agent profile", "Help": "保留注册和路由，仅修改启用状态；不影响正在运行的 session。"},
+      {"Key": "5", "Group": "管理", "Label": "删除 Agent profile", "Help": "清理路由引用，保留变量规则及原生配置；内置 profile 以禁用覆盖保留。"},
+      {"Key": "6", "Group": "恢复", "Label": "恢复未完成保存", "Help": "将中断的联合保存回滚到原状态；遇到外部修改冲突时保留备份并停止。"}
+    ],
+    "info": {"Note": "只管理本机 tc Agent 注册；不改原生配置，不保存 Key 值；保存后重启生效。", "Exit": "返回", "Title": "Agent profile 管理"}
   },
   "environment": {
     "items": [
@@ -449,16 +494,34 @@
         "Help": "撤销本页禁止项，不自动允许基础名单以外的变量。"
       },
       {
+        "Key": "6",
+        "Group": "MCP 与 Agent",
+        "Label": "添加 / 更新变量路由",
+        "Help": "独立选择取值来源、MCP 环境和 Agent profile；两个目标都关闭可禁用变量。"
+      },
+      {
+        "Key": "7",
+        "Group": "MCP 与 Agent",
+        "Label": "删除变量路由",
+        "Help": "删除后恢复旧继承与凭据绑定；删除不等于禁止。"
+      },
+      {
+        "Key": "9",
+        "Group": "MCP 与 Agent",
+        "Label": "Agent 凭据默认来源",
+        "Help": "所有 provider 共用可配置来源顺序；变量自己的路由优先。"
+      },
+      {
         "Key": "8",
         "Group": "恢复",
         "Label": "恢复基础默认",
-        "Help": "清空本页允许和禁止项，恢复 basic；旧白名单文件保留。"
+        "Help": "只重置普通命令策略；保留变量路由和旧白名单文件。"
       }
     ],
     "info": {
       "Note": "每次操作校验后保存；重启生效。清空额外名单不是零环境变量。",
       "Exit": "返回",
-      "Title": "执行环境"
+      "Title": "环境变量与执行环境"
     }
   },
   "media": {
@@ -543,6 +606,102 @@
       "Note": "只读查询持久记录；导出另行确认，不代表任务完整或服务在线。",
       "Exit": "返回",
       "Title": "执行记录"
+    }
+  },
+  "persistence": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "历史查询",
+        "Label": "存储与配置状态",
+        "Help": "只读查看持久库；不启动服务，不执行启动恢复。"
+      },
+      {
+        "Key": "2",
+        "Group": "历史查询",
+        "Label": "任务列表",
+        "Help": "按 session/run/job/process/media/artifact 分页查看最近保存状态。"
+      },
+      {
+        "Key": "3",
+        "Group": "历史查询",
+        "Label": "按原 ID 查询",
+        "Help": "查看最后提交的任务状态；离线记录不证明进程仍在运行。"
+      },
+      {
+        "Key": "4",
+        "Group": "历史查询",
+        "Label": "下一页",
+        "Help": "继续当前对象种类的列表，不加载整个数据库。"
+      },
+      {
+        "Key": "5",
+        "Group": "本机配置",
+        "Label": "持久化开关",
+        "Help": "显式启用或关闭；保存 next_start，不自动重启或删除旧历史。"
+      },
+      {
+        "Key": "6",
+        "Group": "本机配置",
+        "Label": "保留期限与容量",
+        "Help": "调整 metadata、结果、幂等、墓碑和字节预算；保存后下次启动生效。"
+      },
+      {
+        "Key": "7",
+        "Group": "本机备份",
+        "Label": "一致性备份",
+        "Help": "保存到工作区外的私有新文件；不覆盖，不切换运行实例。"
+      }
+    ],
+    "info": {
+      "Note": "私有任务历史；不接管旧 PID、不恢复临时授权、不自动重发请求。",
+      "Exit": "返回",
+      "Title": "任务持久化"
+    }
+  },
+  "bridge": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "运行",
+        "Label": "在新窗口启动桥接",
+        "Help": "启动 tc HTTP 和 frpc；DEV 模式要输入 ENABLE EXEC 确认。关闭那个窗口即停止。"
+      },
+      {
+        "Key": "2",
+        "Group": "运行",
+        "Label": "停止桥接",
+        "Help": "结束桥接窗口、tc HTTP 和 frpc，公网入口立即断开。"
+      },
+      {
+        "Key": "3",
+        "Group": "运行",
+        "Label": "打开授权页",
+        "Help": "本机页面：批准待连接的 IP、生成或作废密钥、更换地址。"
+      },
+      {
+        "Key": "4",
+        "Group": "运行",
+        "Label": "检查公网链路",
+        "Help": "从公网域名走一遍到 tc，不会把本机 IP 加入待批准列表。"
+      },
+      {
+        "Key": "5",
+        "Group": "配置",
+        "Label": "桥接设置",
+        "Help": "公网域名、frps 地址和端口、frpc 路径、本机端口、SAFE/DEV。"
+      },
+      {
+        "Key": "6",
+        "Group": "配置",
+        "Label": "设置 frp 令牌",
+        "Help": "隐藏输入，保存到 .env 的 FRP_AUTH_TOKEN；不写进 frpc 配置文件。"
+      }
+    ],
+    "info": {
+      "Note": "授权页只在本机可见；公网只转发 MCP 端口。",
+      "Exit": "返回",
+      "Title": "网页桥接"
     }
   }
 }

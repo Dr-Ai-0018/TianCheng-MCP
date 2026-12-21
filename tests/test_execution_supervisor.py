@@ -202,9 +202,9 @@ def test_independent_cli_producer_shares_record_root_and_closes_after_budget_fai
     history = rows(root)
     producers = {r['producer_id'] for r in history}
     assert len(producers) == 2
-    assert all(json.loads(p.read_text())['closed'] for p in root.glob('producers/*/manifest.json'))
+    assert all(json.loads(p.read_text())['closed'] for p in root.glob('runs/*/*/manifest.json'))
     assert all(not json.loads(p.read_text())['health']['shutdown_incomplete']
-               for p in root.glob('producers/*/manifest.json'))
+               for p in root.glob('runs/*/*/manifest.json'))
     assert all(r['origin']['channel'] == 'supervisor' for r in history)
     cli = [r for r in history if r['producer_id'] != parent.store.producer_id]
     assert next(r for r in cli if r['result'].get('scope') == 'supervisor_lifecycle' and
@@ -245,14 +245,14 @@ def test_incomplete_close_is_reported_without_claiming_drain(tmp_path, monkeypat
     supervisor, observer, root = make_supervisor(tmp_path, monkeypatch)
     original_close = observer.store.close
     try:
-        monkeypatch.setattr(observer.store, 'close', lambda: 'incomplete')
+        monkeypatch.setattr(observer.store, 'close', lambda *_: 'incomplete')
         assert observer.close() == 'incomplete'
         assert 'shutdown incomplete' in capsys.readouterr().err
     finally:
         original_close()
 
 
-def test_other_process_cannot_bypass_shared_quota_or_evict_active_producer(tmp_path):
+def test_other_process_has_its_own_cap_and_never_touches_an_active_producer(tmp_path):
     root = tmp_path / 'records'
     limits = StoreLimits(segment_bytes=1500, summary_bytes=2000)
     parent = ExecutionStore(root, limits=limits, producer_origin='supervisor')
@@ -268,9 +268,12 @@ from pathlib import Path
 from tiancheng_mcp.execution_store import ExecutionStore,StoreLimits
 store=ExecutionStore(Path(sys.argv[1]), limits=StoreLimits(segment_bytes=1500,summary_bytes=2000),
                      producer_origin='supervisor')
-deadline=time.monotonic()+5
-while not store.health()['write_failure_count'] and time.monotonic()<deadline: time.sleep(.02)
+from tiancheng_mcp.execution_events import EventSink
+sink=EventSink(store)
+for i in range(40):
+    sink.emit(sink.begin_invocation('cap_fixture'),'tool','completed',{'count':i},operation_outcome='succeeded')
 store.close()
+print(str(store.directory),file=sys.stderr)
 print(json.dumps({'original_business_result':42,'health':store.health()}))
 '''
         result = subprocess.run([sys.executable, '-c', code, str(root)], capture_output=True,
@@ -278,8 +281,10 @@ print(json.dumps({'original_business_result':42,'health':store.health()}))
         assert result.returncode == 0, result.stderr
         payload = json.loads(result.stdout)
         assert payload['original_business_result'] == 42
-        assert payload['health']['write_failure_count'] > 0
+        assert payload['health']['dropped_summary'] > 0  # its own cap, not a shared one
         assert all(p.read_bytes() == content for p, content in original.items())
-        assert sum(p.stat().st_size for p in root.glob('producers/*/summary-*.jsonl')) <= 2000
+        child = Path(result.stderr.strip().splitlines()[-1])
+        assert child.parent != parent.directory.parent  # a separate run of its own
+        assert sum(p.stat().st_size for p in child.glob('summary-*.jsonl')) <= 2000
     finally:
         parent.close()

@@ -182,6 +182,8 @@ async def test_stdio_initialize_tools_list_and_file_smoke(
         assert {item["provider"] for item in providers["providers"]} == {
             "codex",
             "claude-code",
+            "agy",
+            "pi",
         }
         sources = _structured(
             await client.call_tool("agent_catalog", {"action": "sources"})
@@ -272,7 +274,7 @@ async def test_exec_tool_is_registered_only_when_enabled(
         assert session_properties["sandbox"]["default"] == "workspace-write"
         session_option_ref = next(
             branch["$ref"]
-            for branch in session_properties["codex_defaults"]["anyOf"]
+            for branch in session_properties["options"]["anyOf"]
             if "$ref" in branch
         )
         session_option_schema = tools["agent_session"].input_schema["$defs"][
@@ -290,7 +292,7 @@ async def test_exec_tool_is_registered_only_when_enabled(
         assert "max_runtime_seconds" in run_properties
         run_option_ref = next(
             branch["$ref"]
-            for branch in run_properties["codex_options"]["anyOf"]
+            for branch in run_properties["options"]["anyOf"]
             if "$ref" in branch
         )
         run_option_schema = tools["agent_run"].input_schema["$defs"][
@@ -302,7 +304,10 @@ async def test_exec_tool_is_registered_only_when_enabled(
         assert {"review_uncommitted", "review_base", "review_commit"} <= set(
             run_option_schema["properties"]
         )
-        assert set(run_properties["codex_action"]["enum"]) == {
+        # Pre-AG5 names stay as deprecated aliases for one version.
+        assert {"codex_options", "codex_action"} <= set(run_properties)
+        assert "codex_defaults" in session_properties
+        assert set(run_properties["run_action"]["anyOf"][0]["enum"]) == {
             "continue",
             "fork",
             "review",
@@ -399,7 +404,7 @@ async def test_stdio_catalog_attach_and_resume_with_synthetic_codex_history(
         "'mode': 'catalog-read'}]})\n"
         "service = TianChengService(workspace, state / 'audit', allow_exec=True, "
         "access_policy=AccessPolicy.default(workspace), agent_source_policy=policy, "
-        "agent_catalog_path=state / 'catalog.sqlite3')\n"
+        "agent_catalog_path=state / 'catalog.sqlite3', observability_config={'mode': 'off'})\n"
         "service._exec_commands['codex'] = [sys.executable, str(fake_agent)]\n"
         "service.agent_profiles = AgentProfileRegistry(['codex'])\n"
         "service.agent_catalog_refresh('src_stdio_attach')\n"
@@ -654,3 +659,13 @@ async def test_static_policy_read_only_external_stdio_smoke(
             "external_write_text", {"path": str(external / "blocked.txt"), "content": "x"}
         )
         assert denied.is_error is True
+
+
+def test_deprecated_agent_parameter_aliases_resolve_or_conflict() -> None:
+    from tiancheng_mcp.tools_agents import _renamed
+
+    assert _renamed(None, {"model": "m"}) == {"model": "m"}
+    assert _renamed({"model": "m"}, None) == {"model": "m"}
+    assert _renamed("fork", "fork") == "fork"
+    with pytest.raises(ValueError, match="deprecated alias"):
+        _renamed("fork", "review")

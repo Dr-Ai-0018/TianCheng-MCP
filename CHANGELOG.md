@@ -8,6 +8,25 @@
 
 ## [Unreleased]
 
+## [0.21.0]
+
+**升级前请检查命令权限。** 服务开启命令执行时，Claude Code 和 Pi 的 `workspace-write` 会话可用宿主用户身份执行命令。即使 Claude 的 `trusted-shell` 为 `off`，Claude 也能按自身规则决定是否执行。开启该档位会预先放行全部 Shell 命令。只需问答时请选 `read-only`。详见 [Agent 权限](manual/agents.md)。
+
+[网页桥接](manual/remote-bridge.md) 需要手动启动。配置反向代理后，请逐个批准来源 IP 并设置有期限的令牌。仅处理文件时选择 SAFE。DEV 会向获准的远程调用方提供命令执行能力。
+
+### 新增
+
+- 可选的[任务持久化](manual/runtime-state.md)默认关闭。启用后可跨重启查询任务和结果、检查历史并创建一致性备份。升级不会补录旧任务，未确认结果的操作不会自动重放。
+- 本机 Web 控制台提供请求索引、设置、Agent 配置与诊断摘要。
+- [Agent](manual/agents.md) 增加 agy 支持，扩展 Codex、Claude Code 和 Pi 的历史会话、分支及用量查询。可用能力取决于具体提供方和配置。
+- 可选的[网页桥接](manual/remote-bridge.md)提供 HTTP 连接方式。启用前请检查来源限制、反向代理和工作区权限。
+
+### 迁移
+
+- 用 `options` 替代 `codex_defaults` 和 `codex_options`，用 `run_action` 替代 `codex_action`。旧参数和旧返回键保留到 0.22。新旧参数同时传入且值不同时会报错。
+- 检查 `host_command_scope`。值为 `host-user` 表示可执行宿主命令。旧字段 `claude_command_mode` 和 `claude_command_scope` 保留到 0.22。热重载撤销计数使用 `revoked_host_shell_runs`。
+- 升级前备份配置和持久数据。回退到 0.20.0 时恢复旧配置，保留独立的运行状态目录。
+
 ## [0.20.0]
 
 ### Added

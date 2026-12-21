@@ -63,8 +63,8 @@ def test_minimal_rejects_code_and_only_allows_exact_version_templates(workspace,
                 "git", [*service._ordinary_exec_commands["git"], "status"], workspace,
                 max_runtime_seconds=10, output_limit_bytes=4096,
             )
-        assert service._process_slots.active_count == 0
-        assert not service._processes
+        assert service.processes.slots.active_count == 0
+        assert not service.processes.records
 
 
 def test_local_add_disable_priority_and_case_normalization(workspace, tmp_path):
@@ -279,7 +279,7 @@ def test_unrestricted_allows_workspace_native_program_and_checks_prepared_prefix
     assert service.run_command(str(tool), probe_args)['exit_code'] == 0
     with pytest.raises(PermissionError, match='registered executable'):
         service._start_managed_process_prepared(str(tool), [str(Path(sys.executable).resolve()), '--version'], workspace, max_runtime_seconds=10, output_limit_bytes=4096)
-    assert service._process_slots.active_count == 0
+    assert service.processes.slots.active_count == 0
     with pytest.raises(ValueError, match='bounded text'):
         service.run_command(str(tool), ['\x00'])
     with pytest.raises(WorkspaceSecurityError):
@@ -400,7 +400,7 @@ def test_command_rejection_feedback_is_specific_compatible_and_redacted(workspac
             assert caught.value.reason_code == code
             assert str(caught.value).startswith(f'[{code}]')
             assert 'secret-request-argument' not in str(caught.value)
-        assert service._process_slots.active_count == 0
+        assert service.processes.slots.active_count == 0
     finally:
         service.shutdown()
 

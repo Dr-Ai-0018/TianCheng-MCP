@@ -6,7 +6,7 @@ function Invoke-EnvironmentAdmin {
         Invoke-TuiProbeProcess -FilePath ([string]$Config.python) -Arguments ($base + $Arguments)
     } else { & ([string]$Config.python) @base @Arguments 2>$null }
     if ($LASTEXITCODE -ne 0) {
-        throw '环境配置操作失败；请检查等级、变量名称和配置文件。系统强制变量及控制面密钥不可修改。'
+        throw '环境配置操作失败；请检查变量名与来源。Agent 目标需先在 E → 8 注册；未完成的联合保存也需先恢复。系统变量及控制面密钥不可修改。'
     }
     return (($raw -join "`n") | ConvertFrom-Json -AsHashtable)
 }
@@ -23,6 +23,15 @@ function Show-EnvironmentState {
     $dotenvLabel=switch ($State.dotenv_status) { unavailable {'未知（无法读取）'}; absent {'文件不存在'}; names_checked {'已检查名称'}; default {'未配置'} }
     Write-Host "当前父环境未提供：$($State.missing -join ', ')；.env：$dotenvLabel；可补值：$($State.dotenv_names -join ', ')"
     Write-Host '只显示名称，不显示值。新终端才继承新的持久环境；旧 tc 打开的子窗口也可能继承旧值。' -ForegroundColor DarkGray
+    Write-Host "Agent 凭据默认来源顺序：$($State.routing.credential_sources -join ' → ')"
+    Write-Host "变量路由诊断：$($State.routing.status)；来源和 MCP / Agent 目标独立配置。"
+    if (@($State.routing.unregistered_agent_profiles).Count) {
+        Write-Host "尚未注册的 Agent profile：$($State.routing.unregistered_agent_profiles -join ', ')；请在 E → 8 新增注册。" -ForegroundColor Yellow
+    }
+    foreach ($rule in @($State.routing.rules)) {
+        $availability=if ($rule.ContainsKey('status')) { [string]$rule.status } else { 'unknown' }
+        Write-Host "  $($rule.name)：来源 $($rule.sources -join ' → ')；MCP=$($rule.targets.mcp)；Agent=$($rule.targets.agent_profiles -join ', ')；$availability"
+    }
 }
 
 function Show-EnvironmentMenu {
@@ -52,6 +61,19 @@ function Show-EnvironmentMenu {
                 '3' { $arguments=@('remove-allow',(Read-Host '移除配置允许项；旧文件中的名称请用禁止项覆盖')) }
                 '4' { $arguments=@('deny',(Read-Host '禁止变量名（禁止优先）')) }
                 '5' { $arguments=@('remove-deny',(Read-Host '撤销禁止的变量名')) }
+                '6' {
+                    $routingState=Invoke-EnvironmentAdmin -Config $Config -Arguments @('status')
+                    Write-Host "已注册 Agent profile：$($routingState.routing.registered_agent_profiles -join ', ')；需要新增请先到 E → 8。"
+                    $name=(Read-Host '变量名（只存名称）').Trim()
+                    $sources=@((Read-Host '取值来源顺序，逗号分隔：process,dotenv,windows_user').Split(',') | ForEach-Object { $_.Trim() })
+                    $mcp=(Read-Host '进入 MCP 环境？yes / no').Trim()
+                    if ($mcp -notin @('yes','no')) { throw 'MCP 目标必须为 yes 或 no。' }
+                    $profiles=@((Read-Host '注入哪些 Agent profile？逗号分隔，留空不注入 Agent').Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                    $arguments=@('route-set',$name,'--sources') + $sources + @('--mcp',$mcp)
+                    foreach ($profileName in $profiles) { $arguments+=@('--agent-profile',$profileName) }
+                }
+                '7' { $arguments=@('route-remove',(Read-Host '删除路由的变量名（删除后恢复旧机制；如需禁用，请把两个目标都设为空）')) }
+                '9' { $arguments=@('credential-sources') + @((Read-Host '所有 provider 的默认凭据来源顺序，逗号分隔').Split(',') | ForEach-Object { $_.Trim() }) }
                 '8' {
                     Write-Host '恢复 basic 并清空本页允许/禁止项；保留旧 exec-env.allowlist。'
                     if ((Read-Host '输入 RESET 确认') -ceq 'RESET') { $arguments=@('reset') }

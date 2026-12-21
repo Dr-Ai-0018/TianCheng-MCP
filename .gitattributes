@@ -1,0 +1,2 @@
+# Shell launchers must stay runnable in archives produced on Windows.
+*.sh text eol=lf

@@ -9,7 +9,9 @@ import uuid
 
 from .execution_config import CaptureSettings
 from .execution_events import EventSink, OperationContext
+from .execution_layout import RUN_ENV
 from .execution_lifecycle import isolated
+from . import execution_maintenance
 from .execution_store import ExecutionStore
 
 
@@ -27,6 +29,23 @@ class SupervisorObserver:
         self._child = None
         self._child_closed = True
         self._child_stop = False
+        self._maintenance_stop = threading.Event()
+
+    def start_maintenance(self, settings: CaptureSettings) -> None:
+        """Store-wide upkeep belongs to the run's owner, on its own thread, off the write path."""
+        execution_maintenance.schedule(self.store.root, settings, self.store.run_id,
+                                       self._maintenance_stop, self.storage)
+
+    @isolated
+    def storage(self, report: dict):
+        with self._lock:
+            if self._closed:
+                return
+            for code in report.get('warnings', ()):
+                self.sink.emit(self.context, 'integrity', 'progress', {
+                    'scope': 'record_storage', 'reason_code': code, 'bytes': report.get('total_bytes'),
+                    'count': report.get('runs_last_hour') if code == 'crash_storm' else report.get('unsafe'),
+                })
 
     @isolated
     def started(self, settings):
@@ -118,13 +137,15 @@ class SupervisorObserver:
             self.sink.emit(self.context, 'supervisor', 'completed', {
                 'scope': 'supervisor_lifecycle', 'state': state,
             }, operation_outcome='failed' if state == 'failed' else
-                'cancelled' if state == 'stopped' else 'unknown')
+                'cancelled' if state in ('stopped', 'window_closed') else 'unknown')
+            self.store.end_run(state)
 
     def health(self) -> dict:
         return self.store.health()
 
-    def close(self):
-        result = self.store.close()
+    def close(self, deadline_seconds: float = 2):
+        self._maintenance_stop.set()
+        result = self.store.close(deadline_seconds)
         if result != 'drained':
             import sys
             print('Supervisor observation shutdown incomplete', file=sys.stderr)
@@ -134,6 +155,7 @@ class SupervisorObserver:
 def open_supervisor_observer(defaults: Path, local: Path, profile: str) -> SupervisorObserver | None:
     """Read only capture configuration; unrelated runtime options cannot block Tunnel."""
     store = None
+    os.environ.pop(RUN_ENV, None)  # never forward a run inherited from whatever launched us
     try:
         capture = {}
         workspace = None
@@ -153,7 +175,12 @@ def open_supervisor_observer(defaults: Path, local: Path, profile: str) -> Super
         workspace_path = project / workspace if workspace else None
         store = ExecutionStore(settings.root(project), settings, workspace=workspace_path,
                                producer_origin='supervisor')
-        return SupervisorObserver(store, profile)
+        if store.health()['storage_available']:
+            os.environ[RUN_ENV] = store.run_id  # every process this tc run starts records into its folder
+        observer = SupervisorObserver(store, profile)
+        if store.health()['storage_available']:
+            observer.start_maintenance(settings)
+        return observer
     except Exception as exc:
         if store is not None:
             store.close()

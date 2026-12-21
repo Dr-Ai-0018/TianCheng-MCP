@@ -93,7 +93,18 @@ tc policy-list     # 查看保存的规则
 tc validate        # 校验保存的策略文件
 tc explain /absolute/path --operation read
 tc records         # 最近执行记录；使用正式 runtime_root 下的 XDG 状态目录
+tc settings        # 进入统一设置 TUI（主入口）
+tc settings list   # 脚本化只读目录
+tc settings find media
+tc settings explain media.exports
+tc settings diff
+tc settings validate
 ```
+
+`tc settings` 会进入统一设置 TUI；`list/find/explain/diff/validate` 是给脚本和诊断用的
+只读接口，不替代原来的菜单操作。它们只读现有 launcher、权限、命令、执行环境、Agent、
+媒体、记录和持久化设置，不创建第二份配置。运行实例无法离线确认时会返回
+`runtime_unknown`，不会猜测 active 值；查询只显示脱敏后的描述。
 
 白名单菜单提供查看、新增、编辑、启用/禁用、删除、路径权限测试和校验。
 每次保存前显示变更；输入“保存”才会提交，并检查文件是否在预览后改变。

@@ -14,6 +14,7 @@ from tiancheng_mcp.agents import AgentProfileRegistry
 from tiancheng_mcp.protocol_stream import JsonlStream, ProtocolStreamError
 from tiancheng_mcp.service import TianChengService
 import tiancheng_mcp.service as module
+import tiancheng_mcp.process_manager as process_manager
 
 
 @pytest.fixture
@@ -50,7 +51,7 @@ def test_protocol_gap_discards_partial_frame():
 
 @pytest.mark.parametrize("second_owner", ["process", "agent"])
 def test_admission_reserves_before_spawn_for_both_owners(runtime, workspace, tmp_path, monkeypatch, second_owner):
-    monkeypatch.setattr(module, "MAX_MANAGED_PROCESSES", 1)
+    monkeypatch.setattr(process_manager, "MAX_MANAGED_PROCESSES", 1)
     reached = threading.Event()
     release = threading.Event()
     actual = subprocess.Popen
@@ -65,7 +66,7 @@ def test_admission_reserves_before_spawn_for_both_owners(runtime, workspace, tmp
         spawned.append(process)
         return process
 
-    monkeypatch.setattr(module.subprocess, "Popen", paused_spawn)
+    monkeypatch.setattr(process_manager.subprocess, "Popen", paused_spawn)
     def first():
         try:
             results.append(runtime.start_process("python", ["-c", "import time;time.sleep(60)"], max_runtime_seconds=90))
@@ -89,68 +90,68 @@ def test_admission_reserves_before_spawn_for_both_owners(runtime, workspace, tmp
         release.set()
         thread.join(5)
     assert not thread.is_alive() and not failures
-    assert len(spawned) == 1 and runtime._process_slots.active_count == 1
+    assert len(spawned) == 1 and runtime.processes.slots.active_count == 1
     runtime.stop_process(results[0]["process_id"], force=True)
-    assert runtime._process_slots.active_count == 0
+    assert runtime.processes.slots.active_count == 0
 
 
 def test_spawn_and_environment_failure_release_reservation(runtime, monkeypatch):
-    original = module.subprocess.Popen
+    original = process_manager.subprocess.Popen
     def fail(*args, **kwargs):
         raise OSError("synthetic spawn failure")
     with monkeypatch.context() as patch:
-        patch.setattr(module.subprocess, "Popen", fail)
+        patch.setattr(process_manager.subprocess, "Popen", fail)
         with pytest.raises(OSError, match="spawn failure"):
             runtime.start_process("python", ["-c", "print('unused')"])
-    assert runtime._process_slots.active_count == 0
+    assert runtime.processes.slots.active_count == 0
 
     with monkeypatch.context() as patch:
         patch.setattr(runtime, "_execution_environment", fail)
         with pytest.raises(OSError):
             runtime.start_process("python")
-    assert runtime._process_slots.active_count == 0
-    assert module.subprocess.Popen is original
+    assert runtime.processes.slots.active_count == 0
+    assert process_manager.subprocess.Popen is original
     started = runtime.start_process("python", ["-c", "print('recovered')"])
-    record = runtime._get_managed_process(started["process_id"])
+    record = runtime.processes.get(started["process_id"])
     assert record.finished.wait(5)
-    assert runtime._process_slots.active_count == 0
+    assert runtime.processes.slots.active_count == 0
 
 
 def test_watcher_start_failure_cleans_real_spawn(runtime, monkeypatch):
     captured = []
-    actual_spawn = module.subprocess.Popen
+    actual_spawn = process_manager.subprocess.Popen
     actual_start = threading.Thread.start
     def capture(*args, **kwargs):
         process = actual_spawn(*args, **kwargs)
         captured.append(process)
         return process
     def fail_watcher(thread):
-        if getattr(thread._target, "__name__", "") == "_watch_managed_process":
+        if getattr(thread._target, "__name__", "") == "_watch":
             raise RuntimeError("synthetic watcher start failure")
         return actual_start(thread)
-    monkeypatch.setattr(module.subprocess, "Popen", capture)
+    monkeypatch.setattr(process_manager.subprocess, "Popen", capture)
     monkeypatch.setattr(threading.Thread, "start", fail_watcher)
     with pytest.raises(RuntimeError, match="watcher start"):
         runtime.start_process("python", ["-c", "import time;time.sleep(60)"])
     assert captured[0].poll() is not None
     assert captured[0].stdout.closed and captured[0].stderr.closed
-    assert not runtime._processes and runtime._process_slots.active_count == 0
+    assert not runtime.processes.records and runtime.processes.slots.active_count == 0
 
 
 @pytest.mark.parametrize("termination", ["normal", "stop", "timeout", "shutdown"])
 def test_terminal_releases_handles_and_preserves_output(runtime, monkeypatch, termination):
     captured = []
-    actual = module.subprocess.Popen
+    actual = process_manager.subprocess.Popen
     def capture(*args, **kwargs):
         process = actual(*args, **kwargs)
         captured.append(process)
         return process
-    monkeypatch.setattr(module.subprocess, "Popen", capture)
+    monkeypatch.setattr(process_manager.subprocess, "Popen", capture)
     code = "print('retained-output',flush=True)"
     if termination != "normal":
         code += ";import time;time.sleep(60)"
     started = runtime.start_process("python", ["-c", code], max_runtime_seconds=1 if termination == "timeout" else 90)
-    record = runtime._get_managed_process(started["process_id"])
+    record = runtime.processes.get(started["process_id"])
     if termination in {"stop", "shutdown"}:
         deadline = time.monotonic() + 5
         while "retained-output" not in runtime.process_output(started["process_id"])["stdout"]:
@@ -165,14 +166,14 @@ def test_terminal_releases_handles_and_preserves_output(runtime, monkeypatch, te
     assert all(stream is None or stream.closed for stream in (captured[0].stdin, captured[0].stdout, captured[0].stderr))
     if os.name == "nt":
         assert captured[0]._handle.closed
-    assert runtime._process_slots.active_count == 0
+    assert runtime.processes.slots.active_count == 0
     assert runtime.process_status(started["process_id"])["resources_released"]
     assert "retained-output" in runtime.process_output(started["process_id"])["stdout"]
 
 
 def test_cleanup_failure_still_closes_other_resources(runtime, monkeypatch):
     started = runtime.start_process("python", ["-c", "import time;time.sleep(60)"])
-    record = runtime._get_managed_process(started["process_id"])
+    record = runtime.processes.get(started["process_id"])
     process = record.process
     original_close = record.kill_job.close
     def fail_close():
@@ -185,7 +186,7 @@ def test_cleanup_failure_still_closes_other_resources(runtime, monkeypatch):
     if os.name == "nt":
         assert process._handle.closed
     assert not record.reader_threads and record.process is None
-    assert runtime._process_slots.active_count == 0
+    assert runtime.processes.slots.active_count == 0
     status = runtime.process_status(started["process_id"])
     assert not status["resources_released"] and status["resource_cleanup_error"] == "OSError"
 
@@ -215,23 +216,23 @@ def test_shutdown_blocks_spawn_that_was_still_preparing(runtime, monkeypatch):
         thread.join(5)
     assert not thread.is_alive()
     assert failures and "shutting down" in failures[0]
-    assert runtime._process_slots.active_count == 0 and not runtime._processes
+    assert runtime.processes.slots.active_count == 0 and not runtime.processes.records
     with pytest.raises(RuntimeError, match="shutting down"):
         runtime.start_process("python")
 
 
 def test_history_has_bounded_capacity_and_distinguishes_expiry(runtime, monkeypatch):
-    monkeypatch.setattr(module, "MAX_PROCESS_HISTORY", 1)
+    monkeypatch.setattr(process_manager, "MAX_PROCESS_HISTORY", 1)
     first = runtime.start_process("python", ["-c", "print('first')"])["process_id"]
-    assert runtime._get_managed_process(first).finished.wait(5)
+    assert runtime.processes.get(first).finished.wait(5)
     second = runtime.start_process("python", ["-c", "print('second')"])["process_id"]
-    record = runtime._get_managed_process(second)
+    record = runtime.processes.get(second)
     assert record.finished.wait(5)
     assert runtime.list_processes()["count"] == 1
     with pytest.raises(FileNotFoundError, match="history expired"):
         runtime.process_output(first)
     assert "second" in runtime.process_output(second)["stdout"]
-    record.ended_epoch -= module.PROCESS_HISTORY_SECONDS + 1
+    record.ended_epoch -= process_manager.PROCESS_HISTORY_SECONDS + 1
     with pytest.raises(FileNotFoundError, match="history expired"):
         runtime.process_status(second)
     with pytest.raises(FileNotFoundError, match="not found"):
@@ -269,8 +270,8 @@ os.write(1,data[{split}:])
         time.sleep(.01)
     result = runtime.agent_run_result(session["session_id"], run.run_id)
     assert result["state"] == "succeeded" and result["result"] == text
-    assert run.process_id not in runtime._processes
-    assert not runtime._process_status(run.process_id)["running"]
+    assert run.process_id not in runtime.processes.records
+    assert not runtime.processes.status(run.process_id)["running"]
     assert runtime.agent_run_events(session["session_id"], run.run_id)["events"]
     assert runtime.agent_run_cancel(session["session_id"], run.run_id)["already_finished"]
     with pytest.raises(PermissionError, match="Agent run"):
@@ -293,7 +294,7 @@ def test_real_agent_bad_protocol_fails_and_releases(runtime, tmp_path, data):
     result = runtime.agent_run_result(session["session_id"], run.run_id)
     assert result["state"] == "failed" and "protocol" in result["error"]
     assert not run.final_process_status["running"]
-    assert runtime._process_slots.active_count == 0
+    assert runtime.processes.slots.active_count == 0
 
 
 def test_terminal_agent_drains_more_than_one_page_before_cache(runtime, tmp_path):
@@ -314,15 +315,15 @@ def test_terminal_agent_drains_more_than_one_page_before_cache(runtime, tmp_path
     result = runtime.agent_run_result(session["session_id"], run.run_id)
     assert result["state"] == "succeeded" and result["result"] == "尾部正确"
     assert run.stdout_offset > module.MAX_COMMAND_OUTPUT_BYTES
-    assert run.process_id not in runtime._processes
+    assert run.process_id not in runtime.processes.records
 
 
 def test_history_total_byte_budget_evicts_oldest(runtime, monkeypatch):
-    monkeypatch.setattr(module, "MAX_PROCESS_HISTORY_BYTES", 100)
+    monkeypatch.setattr(process_manager, "MAX_PROCESS_HISTORY_BYTES", 100)
     ids = []
     for _ in range(3):
         process_id = runtime.start_process("python", ["-c", "print('x'*40)"])["process_id"]
-        assert runtime._get_managed_process(process_id).finished.wait(5)
+        assert runtime.processes.get(process_id).finished.wait(5)
         ids.append(process_id)
     assert runtime.list_processes()["count"] == 2
     with pytest.raises(FileNotFoundError, match="expired"):

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_cf9f34f4b30981c00b01309ff7521a0f",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": null,
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": [
+    {
+      "code": "CONFIG_REVISION_CONFLICT",
+      "category": "config",
+      "message": "配置已被其他入口更新，请重新载入后再预览。",
+      "retryable": true,
+      "field": null,
+      "details": {
+        "expected_revision": "cfg_14e7f931570ce65d81c2c452c66e1278",
+        "actual_revision": "cfg_e3eb5b677deb310642b9638708ef180a"
+      },
+      "retry_after_ms": null
+    }
+  ]
+}

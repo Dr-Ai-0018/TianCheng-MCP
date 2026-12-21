@@ -1,0 +1,58 @@
+/* Control plane additions on top of the prototype styles: data-source strip,
+   resource states, closed actions and read-only setup. No inline styles
+   anywhere: the page runs under a strict CSP. */
+
+/* ---------- data-source strip ---------- */
+.live-tag { flex: none; white-space: nowrap; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-tag); background: var(--ok-bg); color: var(--ok); font-weight: 600; font-size: 12px; }
+.sync-state { flex: none; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.sync-state.ok { color: var(--ok); }
+.sync-state.bad { color: var(--bad); }
+.sync-state.unk { color: var(--ink-3); }
+
+/* ---------- resource states ---------- */
+.res-state { display: flex; align-items: center; gap: 10px; padding: 18px 4px; color: var(--ink-3); font-size: 13px; }
+.res-unavailable, .res-error { margin: 0 0 16px; }
+.code-ref { margin-left: 8px; font-size: 11.5px; color: var(--ink-3); }
+.res-error .small { display: block; margin-top: 4px; }
+.blocked { max-width: 560px; margin: 80px auto; text-align: center; color: var(--ink-2); }
+.blocked > .ic { width: 28px; height: 28px; color: var(--ink-3); }
+.blocked h1 { margin: 12px 0 8px; font-size: 22px; color: var(--ink); }
+.blocked p { margin-top: 6px; }
+
+/* ---------- closed actions ---------- */
+.btn[disabled] { cursor: not-allowed; opacity: .55; }
+.closed-note { display: inline-flex; align-items: center; gap: 6px; }
+.closed-note .ic { color: var(--ink-4); }
+.lifecycle-note, .preset-apply { margin-top: 12px; }
+.acts-flush { margin-top: 0 !important; }
+
+/* ---------- warnings ---------- */
+.warn-list { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.warn-list li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
+
+/* ---------- setup (read only) ---------- */
+.setup-required { display: flex; align-items: flex-start; gap: 14px; }
+.setup-required h3 { margin-bottom: 4px; }
+.setup-steps { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.setup-step { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 14px; background: var(--fill); font-size: 12.5px; color: var(--ink-2); }
+.setup-step .n { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--paper); font-size: 11px; color: var(--ink-3); }
+.setup-cands { margin-top: 16px; }
+.setup-cands .field + .field { margin-top: 16px; }
+.opt-static { cursor: default; }
+.opt-static::after { display: none; }
+
+/* ---------- pages ---------- */
+.facts-list { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); padding: 0; }
+.facts-list dd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fact-time { margin-left: auto; }
+.preset-warn { margin-top: 10px; }
+.approval-card { margin-bottom: 10px !important; }
+.approval-card .row { gap: 8px; }
+.log-empty, .empty-filter { padding: 16px; }
+.log-line.gap { grid-template-columns: 20px 1fr; color: var(--warn); }
+.tl.skip .n { color: var(--ink-4); }
+.sd-explain { margin: 0 0 12px; color: var(--ink-2); }
+.set-active { margin-bottom: 12px; }
+.panel-foot { padding: 10px 16px 14px; border-top: 1px solid var(--line-2); }
+.stale-notice { margin-bottom: 20px; }
+.stale-notice .small { display: block; margin-top: 4px; }

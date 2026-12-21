@@ -73,7 +73,7 @@ def test_export_preview_matches_written_snapshot_and_does_not_create_files(tmp_p
 @pytest.mark.parametrize('flag', ['dropped_detail', 'shutdown_incomplete'])
 def test_view_and_export_cannot_hide_detail_loss_or_incomplete_shutdown(tmp_path, flag):
     root, operation, _ = history(tmp_path)
-    manifest = next(root.glob('producers/*/manifest.json'))
+    manifest = next(root.glob('runs/*/*/manifest.json'))
     data = json.loads(manifest.read_bytes())
     data['health'][flag] = True if flag == 'shutdown_incomplete' else 1
     manifest.write_text(json.dumps(data), encoding='utf-8')

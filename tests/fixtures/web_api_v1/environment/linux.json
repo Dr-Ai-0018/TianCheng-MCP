@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_61fcbcdb10ba80333965601b646c9cab",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "platform": "linux",
+    "checks": [
+      {
+        "check_id": "python",
+        "label": "Python",
+        "state": "ready",
+        "required": true,
+        "version": "3.12.3",
+        "path": null,
+        "reason_code": null,
+        "explanation": "运行 MCP 服务",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "uv",
+        "label": "uv",
+        "state": "ready",
+        "required": true,
+        "version": "0.5.11",
+        "path": null,
+        "reason_code": null,
+        "explanation": "按锁文件同步依赖",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "git",
+        "label": "Git",
+        "state": "ready",
+        "required": false,
+        "version": "2.43.0",
+        "path": null,
+        "reason_code": null,
+        "explanation": "本地 Git 工具",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "tunnel_client",
+        "label": "tunnel-client",
+        "state": "ready",
+        "required": true,
+        "version": "1.8.2",
+        "path": {
+          "label": "tunnel-client",
+          "path": "/opt/tunnel-client/tunnel-client",
+          "sensitivity": "local_identity"
+        },
+        "reason_code": null,
+        "explanation": "ELF x86_64，具有执行位",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "state_dir_mode",
+        "label": "私有状态目录权限",
+        "state": "warning",
+        "required": true,
+        "version": null,
+        "path": null,
+        "reason_code": "mode_not_0700",
+        "explanation": "期望 0700，当前 0755",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      }
+    ],
+    "workspace_candidates": [],
+    "tunnel_client_candidates": [],
+    "platform_capabilities": {
+      "platform": "linux",
+      "path_semantics": "posix",
+      "case_sensitive_paths": true,
+      "permission_model": "posix_mode",
+      "link_policy": "reject_symlink",
+      "process_tree": "process_group",
+      "posix_signals": true,
+      "host_shell": "not_isolated",
+      "os_sandbox": false,
+      "media_compute": "cpu",
+      "native_acceptance": "not_verified",
+      "native_acceptance_note": "尚未完成原生 Linux 验收。Windows 和 WSL 的测试结果仅适用于各自环境。"
+    },
+    "observed_at": "2026-10-26T00:28:30.000Z"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    },
+    {
+      "code": "PLATFORM_NOT_NATIVELY_VERIFIED",
+      "message": "此平台尚未完成原生验收。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

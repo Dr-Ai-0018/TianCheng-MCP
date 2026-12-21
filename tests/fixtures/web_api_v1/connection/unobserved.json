@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_247aace116d8786b7eab91f41ff4b835",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "tunnel_id": null,
+    "nodes": [
+      {
+        "node_id": "local_service",
+        "label": "本机服务",
+        "state": "unverified",
+        "reason_code": "local_service_not_probed",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": null
+      },
+      {
+        "node_id": "tunnel_client",
+        "label": "tunnel-client（下次启动配置）",
+        "state": "unverified",
+        "reason_code": "client_path_only",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": {
+          "label": "tunnel-client.exe",
+          "path": "D:\\Tools\\tunnel-client\\tunnel-client.exe",
+          "sensitivity": "local_identity"
+        },
+        "source": "local_config",
+        "failure": null,
+        "next_action": null
+      },
+      {
+        "node_id": "tunnel",
+        "label": "Tunnel",
+        "state": "verified",
+        "reason_code": null,
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": null
+      },
+      {
+        "node_id": "mcp_roundtrip",
+        "label": "工具往返",
+        "state": "unverified",
+        "reason_code": "roundtrip_probe_unavailable",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": null
+      },
+      {
+        "node_id": "agent_runtime",
+        "label": "本地 Agent",
+        "state": "unverified",
+        "reason_code": "agent_not_checked",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": "run_agent_preflight"
+      }
+    ],
+    "edges": [
+      {
+        "from_node": "tunnel",
+        "to_node": "tunnel_client",
+        "state": "verified",
+        "label": "MCP 请求（当前运行）"
+      },
+      {
+        "from_node": "tunnel_client",
+        "to_node": "local_service",
+        "state": "unverified",
+        "label": "stdio"
+      },
+      {
+        "from_node": "local_service",
+        "to_node": "agent_runtime",
+        "state": "unverified",
+        "label": "Agent 调用（未检查）"
+      }
+    ],
+    "secrets": [],
+    "observed_at": "2026-10-26T00:28:30.000Z"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    },
+    {
+      "code": "RUNTIME_UNKNOWN_ACTIVE",
+      "message": "控制面读不到服务当前的生效值；下次启动值仍可查询。",
+      "field": null
+    },
+    {
+      "code": "TUNNEL_ID_NOT_READ",
+      "message": "控制面不运行 tunnel-client，Tunnel ID 请在 tc 中查看。",
+      "field": "tunnel_id"
+    },
+    {
+      "code": "SECRET_STATUS_UNKNOWN",
+      "message": "密钥状态未知；控制面未能完整读取密钥来源，不代表未保存。",
+      "field": "secrets"
+    }
+  ],
+  "errors": []
+}

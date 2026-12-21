@@ -463,7 +463,7 @@ def test_agent_child_proxy_is_opt_in(
             owner="agent_run",
             agent_proxy=expected,
         )
-        record = next(iter(service._processes.values()))
+        record = next(iter(service.processes.records.values()))
         assert record.process.wait(timeout=10) == 0
         child = json.loads(output.read_text(encoding="utf-8"))
         assert (child["HTTP_PROXY"] == "http://proxy.test:8000") is expected

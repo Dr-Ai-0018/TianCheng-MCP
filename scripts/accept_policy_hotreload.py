@@ -356,7 +356,7 @@ async def main() -> None:
                             f"directory whose entire content is exactly this one line: {token}\n"
                             "Reply DONE when the file exists."
                         ),
-                        **({"codex_options": {"model": args.codex_model}}
+                        **({"options": {"model": args.codex_model}}
                            if tag == "codex" and args.codex_model else {}),
                     },
                 )

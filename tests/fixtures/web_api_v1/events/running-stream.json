@@ -1,0 +1,124 @@
+[
+  {
+    "event_id": "ev_306b6a7b_120",
+    "topic": "runtime",
+    "type": "runtime.state_changed",
+    "occurred_at": "2026-10-26T00:02:31.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": null,
+    "stream_seq": null,
+    "data": {
+      "service_state": "running",
+      "generation": "gen_572b916b47c8738c67517ae9b343ccdf"
+    },
+    "gap": null
+  },
+  {
+    "event_id": "ev_306b6a7b_121",
+    "topic": "requests",
+    "type": "request.received",
+    "occurred_at": "2026-10-26T00:28:12.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+    "stream_seq": null,
+    "data": {
+      "tool": "agent_run",
+      "state": "accepted"
+    },
+    "gap": null
+  },
+  {
+    "event_id": "ev_306b6a7b_122",
+    "topic": "requests",
+    "type": "request.permission_checked",
+    "occurred_at": "2026-10-26T00:28:12.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+    "stream_seq": null,
+    "data": {
+      "allowed": true
+    },
+    "gap": null
+  },
+  {
+    "event_id": "ev_306b6a7b_123",
+    "topic": "requests",
+    "type": "request.running",
+    "occurred_at": "2026-10-26T00:28:13.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+    "stream_seq": null,
+    "data": {
+      "state": "running"
+    },
+    "gap": null
+  },
+  {
+    "event_id": "ev_306b6a7b_124",
+    "topic": "requests",
+    "type": "request.event_appended",
+    "occurred_at": "2026-10-26T00:28:15.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+    "stream_seq": 4,
+    "data": {
+      "type": "message"
+    },
+    "gap": null
+  },
+  {
+    "event_id": "ev_306b6a7b_125",
+    "topic": "approvals",
+    "type": "approval.created",
+    "occurred_at": "2026-10-26T00:28:20.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+    "stream_seq": null,
+    "data": {
+      "approval_kind": "agent_command"
+    },
+    "gap": null
+  },
+  {
+    "event_id": "ev_f8d56352_1",
+    "topic": null,
+    "type": "event_gap",
+    "occurred_at": "2026-10-26T00:29:02.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": null,
+    "stream_seq": null,
+    "data": {},
+    "gap": {
+      "from_event_id": "ev_306b6a7b_126",
+      "to_event_id": null,
+      "reason": "control_plane_restarted"
+    }
+  },
+  {
+    "event_id": "ev_f8d56352_2",
+    "topic": "runtime",
+    "type": "runtime.state_changed",
+    "occurred_at": "2026-10-26T00:29:02.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": null,
+    "stream_seq": null,
+    "data": {
+      "service_state": "running",
+      "generation": "gen_572b916b47c8738c67517ae9b343ccdf"
+    },
+    "gap": null
+  },
+  {
+    "event_id": "ev_f8d56352_3",
+    "topic": "config",
+    "type": "config.revision_changed",
+    "occurred_at": "2026-10-26T00:31:40.000Z",
+    "instance_generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "request_id": null,
+    "stream_seq": null,
+    "data": {
+      "config_revision": "cfg_5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"
+    },
+    "gap": null
+  }
+]

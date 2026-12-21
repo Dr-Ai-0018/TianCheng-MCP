@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_4f4122aac7e21cd6ed45541d4244d2b2",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": null,
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": [
+    {
+      "code": "PRIVILEGE_EXPANSION_BLOCKED",
+      "category": "permission",
+      "message": "扩大权限的变更不能通过网页提交。",
+      "retryable": false,
+      "field": null,
+      "details": {
+        "change_set_id": "chg_8b44391cb28ca42bddfbf66b4be97cb0",
+        "capability": "presets"
+      },
+      "retry_after_ms": null
+    }
+  ]
+}

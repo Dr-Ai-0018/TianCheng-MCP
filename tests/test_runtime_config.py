@@ -18,6 +18,50 @@ from tiancheng_mcp.runtime_config import launcher_config
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows native launcher routing")
+@pytest.mark.parametrize("entry", ["direct", "powershell"])
+@pytest.mark.asyncio
+async def test_routed_mcp_variables_reach_real_runtime_without_agent_only_leak(tmp_path, entry):
+    from tiancheng_mcp.environment_routing import RoutingPolicy
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    dotenv = tmp_path / "variables.env"
+    dotenv.write_text("MCP_ONLY=mcp-value\nAGENT_ONLY=agent-value\nBOTH=both-value\nDISABLED=disabled-value\nPROCESS_ONLY=must-not-be-imported\n")
+    rules = []
+    for name, mcp, agent in [("MCP_ONLY", True, False), ("AGENT_ONLY", False, True),
+                              ("BOTH", True, True), ("DISABLED", False, False),
+                              ("PROCESS_ONLY", True, False)]:
+        rules.append({"name": name, "sources": ["process"] if name == "PROCESS_ONLY" else ["dotenv"],
+            "targets": {"mcp": mcp, "agent_profiles": ["codex-default"] if agent else []}})
+    policy = RoutingPolicy.parse({"rules": rules})
+    local = tmp_path / "launcher.json"
+    local.write_text(json.dumps({"workspace": str(workspace), "python": sys.executable,
+        "envFile": str(dotenv), "environmentRouting": policy.document(),
+        "executionEnvironment": {"allow": [r["name"] for r in rules]},
+        "agentProfilesPath": str(tmp_path / "absent-profiles.json"),
+        "agentSourcesPath": str(tmp_path / "absent-sources.json"),
+        "accessPolicyPath": str(tmp_path / "absent-policy.json"),
+        "agentCatalogPath": str(tmp_path / "catalog.sqlite3"),
+        "commandPolicyPath": str(tmp_path / "absent-command-policy.json"),
+        "auditDir": str(tmp_path / "audit"), "observability": {"mode": "off"}}))
+    if entry == "direct":
+        command = [sys.executable, "-m", "tiancheng_mcp", "--runtime-config", str(local), "--allow-exec"]
+    else:
+        command = [shutil.which("pwsh"), "-NoProfile", "-File", str(ROOT / "run-mcp-exec.ps1"), "-ConfigPath", str(local)]
+    parameters = StdioServerParameters(command=command[0], args=command[1:], cwd=str(ROOT),
+        env={"PATH": os.environ.get("PATH", "")}, encoding="utf-8")
+    async with Client(parameters, mode="legacy", raise_exceptions=True) as client:
+        result = await client.call_tool("workspace_info", {})
+        routing = result.structured_content["environment_routing"]
+        assert routing["configuration_role"] == "active" and routing["policy_revision"] == policy.revision
+        assert routing["rule_count"] == 5 and "rules" not in routing
+        code = "import os; assert os.environ['MCP_ONLY']=='mcp-value'; assert os.environ['BOTH']=='both-value'; assert all(n not in os.environ for n in ('AGENT_ONLY','DISABLED','PROCESS_ONLY')); print('checked')"
+        result = await client.call_tool("run_command", {"command": "python", "args": ["-c", code]})
+        assert not result.is_error
+        assert result.structured_content["exit_code"] == 0, result.structured_content
+        assert result.structured_content["stdout"].strip() == "checked"
+
+
 def test_environment_fields_merge_and_cli_overrides_mode(tmp_path, monkeypatch):
     (tmp_path / "config").mkdir()
     (tmp_path / "config/launcher.defaults.json").write_text(json.dumps({
@@ -187,3 +231,49 @@ async def test_native_launchers_use_selected_config_end_to_end(tmp_path, mode):
             assert not result.is_error
             assert json.loads(result.structured_content["stdout"]) == ["synthetic-selected", None, None]
     assert list((tmp_path / "selected-audit").glob("*"))
+
+
+def _traced(tmp_path, defaults, local, environment=None):
+    from tiancheng_mcp.runtime_config import launcher_config_traced
+
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "launcher.defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
+    path = tmp_path / "config" / "launcher.local.json"
+    if local is not None:
+        path.write_text(json.dumps(local), encoding="utf-8")
+    traced = launcher_config_traced(tmp_path, path, environment or {})
+    assert traced.config == launcher_config(tmp_path, path, environment or {})
+    return traced
+
+
+def test_traced_sources_follow_the_nested_merge(tmp_path):
+    defaults = {"workspace": "ws", "media": {"images": True, "attachments": {"mode": "off"}},
+                "executionEnvironment": {"mode": "basic"}, "persistence": {"enabled": True},
+                "proxy": {"http": "http://d:1", "https": "http://d:2"}}
+    local = {"media": {"exports": True}, "executionEnvironment": {"allow": ["FOO"]},
+             "proxy": {"http": "http://l:1"}, "healthBaseUrl": "http://127.0.0.1:9"}
+    traced = _traced(tmp_path, defaults, local)
+    source = traced.source_of
+    assert source(("media", "images")) == "defaults" and source(("media", "exports")) == "local_config"
+    assert source(("media", "attachments", "mode")) == "defaults"
+    assert source(("executionEnvironment", "mode")) == "defaults"
+    assert source(("executionEnvironment", "allow")) == "local_config"
+    assert source(("persistence", "enabled")) == "defaults"
+    assert source(("persistence", "database_bytes")) == "builtin"
+    assert source(("interactiveTimeoutSeconds",)) == "builtin"
+    assert source(("healthBaseUrl",)) == "local_config" and source(("workspace",)) == "defaults"
+    # proxy is replaced whole: https is the local document's (absent) value, not the default.
+    assert source(("proxy", "https")) == "local_config" and "https" not in traced.config["proxy"]
+    assert traced.baseline["proxy"]["https"] == "http://d:2"
+    assert traced.baseline["media"]["exports"] is False and "healthBaseUrl" not in traced.baseline
+
+
+def test_traced_workspace_override_and_missing_local(tmp_path):
+    (tmp_path / "ws").mkdir()
+    traced = _traced(tmp_path, {"workspace": "ws"}, None, {"TIANCHENG_WORKSPACE": str(tmp_path)})
+    assert traced.source_of(("workspace",)) == "environment"
+    assert traced.leaves["local_config"] == frozenset()
+    # The reset target is what the next start would use without the local file: still the environment.
+    assert traced.baseline["workspace"] == os.path.abspath(tmp_path)
+    assert traced.baseline["workspace"] == launcher_config(tmp_path, tmp_path / "absent.json",
+                                                           {"TIANCHENG_WORKSPACE": str(tmp_path)})["workspace"]

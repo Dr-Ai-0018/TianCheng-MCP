@@ -85,6 +85,10 @@ class _ManagedProcess:
         self.reader_stop = threading.Event()
         self.output_drain_incomplete = False
         self.observation = None
+        self.runtime_authority = {}
+        self.persistence_callback = None
+        self.persistence_lock = threading.Lock()
+        self.persistence_updated = 0
 
     def append_output(self, stream: str, chunk: bytes) -> None:
         with self.lock:
@@ -98,6 +102,8 @@ class _ManagedProcess:
                 del buffer[: len(buffer) - self.output_limit]
         if self.observation is not None:
             self.observation.output(stream, chunk)
+        if self.persistence_callback is not None:
+            self.persistence_callback()
 
     def snapshot_output(
         self, stream: str, maximum: int, after_bytes: int = 0

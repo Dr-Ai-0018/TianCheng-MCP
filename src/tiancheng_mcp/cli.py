@@ -8,12 +8,16 @@ import logging
 import os
 import stat
 import sys
+import hashlib
 from pathlib import Path
 
+from .console_close import on_console_close
 from .proxy import ProxySettings
 from .server import create_server
 from .service import TianChengService
 from .runtime_config import launcher_config, runtime_arguments
+from .runtime_state import default_state_directory
+from .environment_routing import RoutingRuntime
 
 
 WORKSPACE_ENV = "TIANCHENG_WORKSPACE"
@@ -41,11 +45,45 @@ def _ensure_private_directory(path: Path) -> None:
         raise PermissionError(f"Service directory must be owned by this user and mode 0700: {path}")
 
 
+def _add_agent_arguments(parser, config_dir, state_dir):
+    parser.add_argument(
+        "--agent-sources",
+        default=None if os.name == "nt" else str(config_dir / "agent-sources.json"),
+        help=(
+            "Optional agent-sources.json path (defaults to service config); use an "
+            "isolated file to run an instance that sees no local history sources"
+        ),
+    )
+    parser.add_argument(
+        "--agent-catalog",
+        default=None if os.name == "nt" else str(state_dir / "agent-catalog.sqlite3"),
+        help="Optional agent catalog database path (defaults to service state directory)",
+    )
+    parser.add_argument(
+        "--agent-profiles",
+        default=str(config_dir / "agent-profiles.json"),
+        help="Server-owned Agent Profile definitions",
+    )
+    parser.add_argument(
+        "--agent-env-file",
+        default=str(PROJECT_ROOT / ".env" if os.name == "nt" else config_dir / "agent.env"),
+        help="Optional dotenv source; only profile-declared credential names are read",
+    )
+    parser.add_argument(
+        "--pi-cli-entry", default=None,
+        help="Server-owned absolute entry to a locally built Pi CLI",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     config_dir, state_dir = _runtime_directories()
     parser = argparse.ArgumentParser(description="TianCheng workspace-jailed MCP server")
     parser.add_argument("--runtime-config", default=None, help="Resolve launcher settings before explicit CLI options")
+    parser.add_argument("--environment-routing", default=None,
+                        help="Host-owned environment source and destination policy JSON (names only)")
     parser.add_argument('--media-config', default='{}', help='Local media capability JSON; exports and attachment networking default off')
+    parser.add_argument('--persistence-config', default='{}', help='Explicit local runtime persistence settings; legacy default off')
+    parser.add_argument('--runtime-state-directory', default=None, help='Private workspace-bound runtime history directory')
     parser.add_argument("--runtime-project-root", default=str(PROJECT_ROOT), help="Checkout containing launcher defaults")
     parser.add_argument(
         "--workspace",
@@ -92,33 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None if os.name == "nt" else str(config_dir / "access-policy.json"),
         help="Optional static access-policy.json path (defaults to service config)",
     )
-    parser.add_argument(
-        "--agent-sources",
-        default=None if os.name == "nt" else str(config_dir / "agent-sources.json"),
-        help=(
-            "Optional agent-sources.json path (defaults to service config); use an "
-            "isolated file to run an instance that sees no local history sources"
-        ),
-    )
-    parser.add_argument(
-        "--agent-catalog",
-        default=None if os.name == "nt" else str(state_dir / "agent-catalog.sqlite3"),
-        help="Optional agent catalog database path (defaults to service state directory)",
-    )
-    parser.add_argument(
-        "--agent-profiles",
-        default=str(config_dir / "agent-profiles.json"),
-        help="Server-owned Agent Profile definitions",
-    )
-    parser.add_argument(
-        "--agent-env-file",
-        default=str(PROJECT_ROOT / ".env" if os.name == "nt" else config_dir / "agent.env"),
-        help="Optional dotenv source; only profile-declared credential names are read",
-    )
-    parser.add_argument(
-        "--pi-cli-entry", default=None,
-        help="Server-owned absolute entry to a locally built Pi CLI",
-    )
+    _add_agent_arguments(parser, config_dir, state_dir)
     parser.add_argument(
         "--launcher-local-config",
         default=str(config_dir / "launcher.local.json"),
@@ -140,10 +152,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument('--observability-config', default='{}',
                         help='Local execution record settings as JSON; off/summary/detail')
+    _add_bridge_arguments(parser, state_dir)
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
+def _add_bridge_arguments(parser, state_dir):
+    bridge = parser.add_argument_group("HTTP bridge (--transport http)")
+    bridge.add_argument("--transport", choices=("stdio", "http"), default="stdio",
+                        help="stdio for tunnel-client; http serves the gated web bridge on 127.0.0.1")
+    bridge.add_argument("--bridge-port", type=int, default=18765, help="Loopback port the tunnel forwards")
+    bridge.add_argument("--bridge-admin-port", type=int, default=18766,
+                        help="Loopback-only admin page for IP grants and the token; never forward it")
+    bridge.add_argument("--bridge-public-host", action="append", default=[], metavar="DOMAIN",
+                        help="Public domain the reverse proxy serves; repeatable")
+    bridge.add_argument("--bridge-state-dir",
+                        default=str((PROJECT_ROOT / "state" if os.name == "nt" else state_dir) / "remote-bridge"),
+                        help="Private directory for the hashed token, URL path and IP grants")
+
+
+def _serve(service: TianChengService, args: argparse.Namespace) -> None:
+    if args.transport != "http":
+        create_server(service).run(transport="stdio")
+        return
+    from .remote.http_host import BridgeSettings, run_bridge
+    run_bridge(create_server(service), BridgeSettings(
+        state_directory=Path(args.bridge_state_dir),
+        port=args.bridge_port,
+        admin_port=args.bridge_admin_port,
+        public_hosts=tuple(args.bridge_public_host),
+    ))
+
+
+def main(argv: list[str] | None = None, *, environment_runtime: RoutingRuntime | None = None) -> None:
+    if environment_runtime is None:
+        from .environment_bootstrap import prepare
+        environment_runtime = prepare(list(sys.argv[1:]) if argv is None else argv)
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.runtime_config:
@@ -193,29 +236,40 @@ def main(argv: list[str] | None = None) -> None:
         Path(args.launcher_local_config),
     )
     proxy.apply_to_process()
+    # A configured route wins over implicit proxy environment injection too.
+    environment_runtime.apply_mcp()
     service = TianChengService(
         workspace=args.workspace,
         audit_directory=args.audit_dir,
         allow_exec=args.allow_exec,
         command_policy_path=args.command_policy,
         media_config=json.loads(args.media_config),
+        persistence_config=json.loads(args.persistence_config),
+        runtime_state_directory=(args.runtime_state_directory or
+            str(default_state_directory(Path(args.workspace),PROJECT_ROOT))),
         observability_config=json.loads(args.observability_config),
         passthrough_env=args.pass_env,
         execution_environment={"mode": args.exec_env_mode, "deny": args.deny_env},
+        environment_runtime=environment_runtime,
         allow_external_grants=args.allow_external_grants,
         interactive_timeout_seconds=args.interactive_timeout_seconds,
         access_policy_path=args.access_policy,
         agent_source_policy_path=args.agent_sources,
         agent_catalog_path=args.agent_catalog,
         agent_profile_config_path=args.agent_profiles,
-        agent_env_file=args.agent_env_file,
+        agent_env_file=environment_runtime.env_file,
         pi_cli_entry=args.pi_cli_entry,
         allow_policy_hot_reload=args.allow_policy_hot_reload,
         agent_proxy_environment=proxy.agent_environment(),
         agent_proxy_mode=proxy.agent,
     )
+    def close_records(budget: float) -> None:
+        # Window closed: seal this process's execution record in time.
+        if service.execution_store is not None:
+            service.execution_store.close(min(budget, 1.5))
+    on_console_close(close_records)
     try:
-        create_server(service).run(transport="stdio")
+        _serve(service, args)
     except KeyboardInterrupt:
         # tunnel-client cancels stdio children during a normal Ctrl+C shutdown.
         # Do not turn that expected lifecycle event into a scary traceback.

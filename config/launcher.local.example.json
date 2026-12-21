@@ -19,5 +19,9 @@
     "mode": "basic",
     "allow": [],
     "deny": []
+  },
+  "environmentRouting": {
+    "credential_sources": ["process", "dotenv", "windows_user"],
+    "rules": []
   }
 }

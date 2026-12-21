@@ -52,3 +52,17 @@ def test_menu_save_and_inherit_confirmation(tmp_path):
     result = run(config, text="1\ninherit\nINHERIT\n0\n")
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(config.read_text())["executionEnvironment"]["mode"] == "inherit"
+
+
+def test_route_menu_edits_destinations_sources_and_removes_without_values(tmp_path):
+    config = local_config(tmp_path)
+    result = run(config, text="6\nSYNTHETIC_ENV_KEY\nprocess,windows_user\nno\ncodex-default\n9\nwindows_user,process\n0\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    routing = json.loads(config.read_text())["environmentRouting"]
+    assert routing == {"credential_sources": ["windows_user", "process"], "rules": [{
+        "name": "SYNTHETIC_ENV_KEY", "sources": ["process", "windows_user"],
+        "targets": {"mcp": False, "agent_profiles": ["codex-default"]}}]}
+    assert "must-not-display" not in result.stdout + result.stderr
+    result = run(config, text="7\nSYNTHETIC_ENV_KEY\n0\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(config.read_text())["environmentRouting"]["rules"] == []

@@ -6,12 +6,14 @@ import time
 
 import pytest
 
-from tiancheng_mcp.agent_adapters import CodexJsonlParser, ClaudeJsonlParser
+from tiancheng_mcp.claude_adapter import ClaudeJsonlParser
+from tiancheng_mcp.codex_adapter import CodexJsonlParser
 from tiancheng_mcp.agents import AgentProfileRegistry
 from tiancheng_mcp.execution_events import EventSink
 from tiancheng_mcp.execution_lifecycle import AgentObserver
 from tiancheng_mcp.execution_query import ExecutionQuery
 from tiancheng_mcp.execution_store import ExecutionStore
+from tiancheng_mcp.process_manager import process_status
 from tiancheng_mcp.service import TianChengService
 
 
@@ -23,9 +25,9 @@ def service_for(workspace, tmp_path, mode='detail'):
 def wait_finished(service, pid):
     deadline=time.monotonic()+10
     while time.monotonic()<deadline:
-        record=service._get_managed_process(pid)
+        record=service.processes.get(pid)
         if record.finished.wait(.02):
-            return service._managed_process_status(record)
+            return process_status(record)
     raise AssertionError('Process did not finish')
 
 
@@ -46,8 +48,8 @@ def test_managed_exit7_output_and_terminal_survive_history_eviction(workspace,tm
         assert status['exit_code']==7 and status['resources_released']
         output=service.process_output(started['process_id'])
         assert 'token=sk-synthetic123456' in output['stdout']
-        monkeypatch.setattr('tiancheng_mcp.service.MAX_PROCESS_HISTORY',0)
-        service._prune_process_history_locked()
+        monkeypatch.setattr('tiancheng_mcp.process_manager.MAX_PROCESS_HISTORY',0)
+        service.processes.prune()
         with pytest.raises(FileNotFoundError): service.process_status(started['process_id'])
     finally:
         service.shutdown()
@@ -180,7 +182,7 @@ def test_manual_approval_observation_delivery_and_privacy(workspace, tmp_path, m
     service = service_for(workspace, tmp_path)
     fake_agent(service, tmp_path, PEER)
     try:
-        sid = service.agent_session_create(codex_defaults={'manual_approval': True})['session_id']
+        sid = service.agent_session_create(options={'manual_approval': True})['session_id']
         rid = service.agent_run_start(sid, 'private-prompt-observation-test', max_runtime_seconds=20)['run_id']
         request = wait_request(service, sid, rid)
         aid = request['approval_id']
@@ -192,7 +194,7 @@ def test_manual_approval_observation_delivery_and_privacy(workspace, tmp_path, m
                 run.parser.pending[aid]['deadline'] = time.monotonic() - 1
             service.agent_approval_list(sid, rid)
         elif action == 'send_failure':
-            record = service._get_managed_process(run.process_id)
+            record = service.processes.get(run.process_id)
             original = record.send_input
             def fail_reply(data, **kwargs):
                 if data and json.loads(data).get('id') == 20:

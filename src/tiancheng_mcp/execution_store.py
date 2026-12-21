@@ -1,4 +1,10 @@
-"""Bounded per-producer JSONL persistence. Observation faults never undo work."""
+"""Bounded per-process JSONL persistence. Observation faults never undo work.
+
+Each writing process owns one folder inside one run (see ``execution_layout``).
+It never reads, locks or deletes another run's or another process's files:
+budgets are per process, and anything store-wide (usage, sealing abandoned
+writers, optional clean-up) belongs to the separate maintenance pass.
+"""
 from __future__ import annotations
 
 from collections import deque
@@ -13,13 +19,15 @@ import uuid
 
 from .execution_config import CaptureSettings
 from .execution_events import KINDS, OUTCOMES, PHASES, label, redact_output, safe_resources, safe_result, safe_target, utc
-from .execution_paths import FileLock, atomic_json, checked_path, private_directory, private_open, producer_live, validate_private, validate_root
+from .execution_layout import RUN_KINDS, RUNS, new_id, run_directory
+from .execution_paths import FileLock, atomic_json, private_directory, private_open, validate_private, validate_root
 
 _SEGMENT = re.compile(r'(summary|detail)-[0-9]{6}\.jsonl\Z')
 _UUID = re.compile(r'[a-f0-9]{32}\Z')
 _FIELDS = {'operation_id', 'parent_operation_id', 'invocation_id', 'origin_invocation_id', 'resources',
            'kind', 'phase', 'tool', 'provider', 'target', 'origin', 'evidence', 'invocation_outcome',
            'operation_outcome', 'result', 'capture', 'detail_refs'}
+_TERMINAL = ('completed', 'failed', 'denied', 'closed')
 
 
 def encoded(document: dict) -> bytes:
@@ -45,24 +53,36 @@ class StoreLimits:
     normal_bytes: int = 4 * 1024 * 1024
     critical_items: int = 256
     critical_bytes: int = 1024 * 1024
+    # Per-process caps; None uses the configured summary/detail MiB.
     summary_bytes: int | None = None
     detail_bytes: int | None = None
-    metadata_bytes: int = 8 * 1024 * 1024
     sync_seconds: float = 1.0
+    # An unchanged manifest is still rewritten this often (a liveness hint).
+    manifest_refresh_seconds: float = 300.0
+
+
+# Health fields that move without changing what readers act on.
+_VOLATILE_HEALTH = frozenset({'queue_depth', 'queue_bytes', 'observed_seq', 'written_seq', 'last_sync_time'})
+
+
+def _health_key(health: dict) -> tuple:
+    return tuple(sorted((k, v) for k, v in health.items() if k not in _VOLATILE_HEALTH))
 
 
 class ExecutionStore:
     def __init__(self, root: Path, settings: CaptureSettings | None = None,
                  *, workspace: Path | None = None, limits: StoreLimits | None = None,
-                 producer_origin: str = 'local_admin') -> None:
-        if producer_origin not in ('mcp', 'local_admin', 'supervisor'):
+                 producer_origin: str = 'local_admin', run_id: str | None = None) -> None:
+        """``run_id`` joins that run (a supervisor's); otherwise this process starts its own."""
+        if producer_origin not in RUN_KINDS:
             raise ValueError('Invalid producer origin')
         self.producer_origin = producer_origin
         self.settings = settings or CaptureSettings()
         self.root = Path(os.path.abspath(root)) if self.settings.mode == 'off' else validate_root(root, workspace)
         self.limits = limits or StoreLimits()
-        self.producer_id = uuid.uuid4().hex
-        self.directory = self.root / 'producers' / self.producer_id
+        self.producer_id = new_id()
+        self.run_id = run_id or new_id()
+        self.directory = run_directory(self.root, self.run_id) / self.producer_id
         self.started = time.monotonic()
         self._condition = threading.Condition()
         self._normal, self._critical = deque(), deque()
@@ -73,47 +93,77 @@ class ExecutionStore:
         self._loss_pending = 0
         self._loss_first = self._loss_last = None
         self._stopping = self._closed = False
-        self._shutdown_deadline = None
         self._available = False
         self._thread = None
-        self._owner = None
+        self._owner = self._run_owner = None
         self._files: dict[str, tuple[Path, object]] = {}
         self._numbers = {'summary': 0, 'detail': 0}
+        self._used = {'summary': 0, 'detail': 0}
+        self._summary_full = False  # once the summary cap is hit, losses are only counted
         self._segments: list[dict] = []
         self._last_sync = None
-        self._metadata_pending = False
-        self._metadata_deferred = 0
-        self._manifest = {'schema_version': 1, 'producer_id': self.producer_id,
-                          'mode': self.settings.mode, 'started_at': utc(), 'closed': False}
+        self._published_key: tuple | None = None
+        self._published_at = 0.0
+        self._manifest = {'schema_version': 1, 'producer_id': self.producer_id, 'run_id': self.run_id,
+                          'origin': producer_origin, 'mode': self.settings.mode, 'started_at': utc(),
+                          'closed': False}
         if self.settings.mode == 'off': return
         try:
-            private_directory(self.root)
-            private_directory(self.root / 'producers', self.root)
-            setup_lock = FileLock(self.root / 'store.lock').acquire(timeout=2)
-            try:
-                producers = self._producer_dirs()
-                if len(producers) >= 2048 or sum(producer_live(p) is not False for p in producers) >= 64:
-                    raise RuntimeError('Producer capacity exceeded')
-                private_directory(self.directory, self.root)
-                self._owner = FileLock(self.directory / 'owner.lock').acquire()
-                self._write_manifest()
-            finally:
-                setup_lock.release()
+            self._open_run(run_id)
+            private_directory(self.directory, self.root)
+            self._owner = FileLock(self.directory / 'owner.lock').acquire()
+            self._write_manifest()
             self._available = True
             self._thread = threading.Thread(target=self._writer, name='execution-record-writer', daemon=True)
             self._thread.start()
             self.publish(self._producer_event('started'))
         except Exception as exc:
             self.note_failure(type(exc).__name__)
-            if self._owner: self._owner.release(); self._owner = None
+            self._release_locks()
 
-    def _producer_dirs(self) -> list[Path]:
-        directories = []
-        for p in (self.root / 'producers').iterdir():
-            if len(directories) >= 2048: raise RuntimeError('Producer metadata capacity exceeded')
-            if not _UUID.fullmatch(p.name): raise PermissionError('Unexpected record directory')
-            validate_private(p, directory=True); directories.append(p)
-        return directories
+    def _open_run(self, requested: str | None) -> None:
+        private_directory(self.root)  # an existing root must itself be private, not only runs/
+        private_directory(self.root / RUNS, self.root)
+        directory = run_directory(self.root, self.run_id)
+        if requested is not None:
+            try:
+                validate_private(directory, directory=True)
+                validate_private(directory / 'run.json')
+                if read_json(directory / 'run.json').get('closed') is not False:
+                    raise ValueError('Run already ended')  # a leftover process must not add to a finished run
+                return
+            except (OSError, ValueError):
+                # The owner's run is missing or unusable: keep recording in a
+                # run of our own rather than not at all.
+                self.run_id = new_id()
+                directory = run_directory(self.root, self.run_id)
+                self.directory = directory / self.producer_id
+                self._manifest['run_id'] = self.run_id
+                self._manifest['run_join_failed'] = True
+        private_directory(directory, self.root)
+        self._run_owner = FileLock(directory / 'owner.lock').acquire()
+        self._run = {'schema_version': 1, 'run_id': self.run_id, 'kind': self.producer_origin,
+                     'owner_producer_id': self.producer_id, 'started_at': self._manifest['started_at'],
+                     'closed': False}
+        atomic_json(directory / 'run.json', encoded(self._run))
+
+    def end_run(self, reason: str) -> None:
+        """Record why the run ended, for the run's owner only; idempotent."""
+        if self._run_owner is None or self._run.get('closed'):
+            return
+        try:
+            self._run.update(closed=True, closed_at=utc(), end_reason=label(reason) or 'unknown')
+            atomic_json(run_directory(self.root, self.run_id) / 'run.json', encoded(self._run))
+        except Exception as exc:
+            self.note_failure(type(exc).__name__)
+
+    def _release_locks(self) -> None:
+        for name in ('_owner', '_run_owner'):
+            lock = getattr(self, name)
+            if lock is not None:
+                try: lock.release()
+                except OSError: pass
+                setattr(self, name, None)
 
     def _producer_event(self, phase: str, result: dict | None = None) -> dict:
         return {'operation_id': None, 'parent_operation_id': None, 'invocation_id': None,
@@ -158,7 +208,7 @@ class ExecutionStore:
                 raise ValueError('Invalid operation outcome')
             origin = payload.get('origin', {})
             if not isinstance(origin, dict): raise ValueError('Invalid origin')
-            result.update(origin={'channel': origin.get('channel') if origin.get('channel') in ('mcp', 'local_admin', 'supervisor') else 'mcp'},
+            result.update(origin={'channel': origin.get('channel') if origin.get('channel') in RUN_KINDS else 'mcp'},
                 evidence=payload.get('evidence') if payload.get('evidence') in ('observed','inferred','unavailable') else 'unavailable',
                 invocation_outcome=payload.get('invocation_outcome') if payload.get('invocation_outcome') in ('accepted','returned','error','unknown') else 'unknown',
                 operation_outcome=payload.get('operation_outcome', 'unknown'), result=safe_result(payload.get('result')),
@@ -210,232 +260,146 @@ class ExecutionStore:
 
     def health(self) -> dict:
         with self._condition:
-            return {'mode': self.settings.mode, 'producer_id': self.producer_id,
+            return {'mode': self.settings.mode, 'producer_id': self.producer_id, 'run_id': self.run_id,
                 'storage_available': self._available, 'queue_depth': len(self._normal) + len(self._critical),
                 'queue_bytes': self._normal_bytes + self._critical_bytes,
                 'dropped_summary': self._dropped_summary, 'dropped_detail': self._dropped_detail,
                 'write_failure_count': self._failures, 'last_error_type': self._last_error,
                 'observed_seq': self._seq, 'written_seq': self._written, 'synced_seq': self._synced,
-                'last_sync_time': self._last_sync, 'shutdown_incomplete': self._stopping and not self._closed,
-                'metadata_pending': self._metadata_pending, 'metadata_deferred_count': self._metadata_deferred}
+                'last_sync_time': self._last_sync, 'shutdown_incomplete': self._stopping and not self._closed}
 
     def _write_manifest(self) -> None:
         health = self.health()
         if self._manifest['closed']:
             # This snapshot is committed atomically only after the final sync.
             health.update(storage_available=False, shutdown_incomplete=False)
-        report = {**self._manifest, 'segments': self._segments, 'health': health}
-        raw = encoded(report)
+        raw = encoded({**self._manifest, 'segments': self._segments, 'health': health})
         if len(raw) > 128 * 1024: raise RuntimeError('Producer manifest exceeds its budget')
-        if (self.root / 'producers').exists():
-            _, metadata = self._catalog()
-            if metadata + len(raw) > self.limits.metadata_bytes:
-                raise RuntimeError('Record metadata budget exhausted')
         atomic_json(self.directory / 'manifest.json', raw)
+        self._published_key, self._published_at = _health_key(health), time.monotonic()
 
-    def _catalog(self) -> tuple[list[dict], int]:
-        segments = []; metadata = 0
-        for producer in self._producer_dirs():
-            live = producer_live(producer)
-            files = list(producer.iterdir())
-            if len(files) > 1024: raise RuntimeError('Segment metadata capacity exceeded')
-            highest = {c: max((p.name for p in files if p.name.startswith(c+'-') and _SEGMENT.fullmatch(p.name)), default='') for c in ('summary', 'detail')}
-            for p in files:
-                validate_private(p)
-                info = p.stat()
-                match = _SEGMENT.fullmatch(p.name)
-                if match:
-                    reservation = p.with_name(p.name + '.reserve')
-                    reserved = read_json(reservation).get('bytes', 0) if reservation.exists() else 0
-                    if type(reserved) is not int or reserved < 0 or reserved > 16 * 1024 * 1024:
-                        raise ValueError('Invalid segment reservation')
-                    segments.append({'path': p, 'channel': match[1], 'size': info.st_size,
-                        'charged': max(info.st_size, reserved) if live is not False else info.st_size,
-                        'mtime': info.st_mtime, 'active': live is not False and p.name == highest[match[1]]})
-                else: metadata += info.st_size
-            if len(segments) > 4096: raise RuntimeError('Segment metadata capacity exceeded')
-        for p in (self.root/'retention.json', self.root/'store.lock'):
-            if p.exists(): validate_private(p); metadata += p.stat().st_size
-        return segments, metadata
+    def _metadata_due(self) -> bool:
+        return (self._published_key != _health_key(self.health())
+                or time.monotonic() - self._published_at >= self.limits.manifest_refresh_seconds)
 
-    def _collect(self, channel: str, incoming: int) -> None:
-        segments, metadata = self._catalog()
-        if metadata > self.limits.metadata_bytes: raise RuntimeError('Record metadata budget exhausted')
-        maximum = (self.limits.summary_bytes if channel == 'summary' else self.limits.detail_bytes)
-        if maximum is None:
-            maximum = getattr(self.settings, channel+'_max_mib') * 1024 * 1024
-        current = [s for s in segments if s['channel'] == channel]
-        used = sum(s['charged'] for s in current)
-        cutoff = time.time() - getattr(self.settings, channel+'_retention_days') * 86400
-        removed = []
-        for segment in sorted(current, key=lambda s: (s['mtime'], str(s['path']))):
-            if segment['active']: continue
-            if segment['mtime'] >= cutoff and used + incoming <= maximum: continue
-            path = checked_path(segment['path'], self.root); validate_private(path)
-            path.unlink()
-            reservation = path.with_name(path.name + '.reserve')
-            if reservation.exists():
-                validate_private(reservation); reservation.unlink()
-            used -= segment['charged']; removed.append((path.parent.name, path.name))
-        if removed:
-            old = read_json(self.root/'retention.json') if (self.root/'retention.json').exists() else {}
-            report = {'schema_version': 1, 'generation': int(old.get('generation',0))+1,
-                      'last_evicted_at': utc(), 'removed_segments_total': int(old.get('removed_segments_total',0))+len(removed),
-                      'last_removed': removed[-32:]}
-            atomic_json(self.root/'retention.json', encoded(report))
-            self._segments[:] = [s for s in self._segments if (self.directory / s['name']).exists()]
-        if used + incoming > maximum: raise RuntimeError('Record storage budget exhausted')
+    def _cap(self, channel: str) -> int:
+        configured = self.limits.summary_bytes if channel == 'summary' else self.limits.detail_bytes
+        return configured if configured is not None else getattr(self.settings, channel + '_max_mib') * 1024 * 1024
 
     def _write_event(self, channel: str, event: dict) -> None:
         event = {**event, 'recorded_at': utc()}
         raw = encoded(event)
+        if self._used[channel] + len(raw) > self._cap(channel):
+            if channel == 'summary': self._summary_full = True
+            raise RuntimeError('Record storage budget exhausted')
         current = self._files.get(channel)
         if current is None or current[1].tell() + len(raw) > self.limits.segment_bytes:
-            with FileLock(self.root/'store.lock'):
-                current = self._files.get(channel)
-                if current:
-                    current[1].flush(); os.fsync(current[1].fileno()); current[1].close()
-                    reservation = current[0].with_name(current[0].name + '.reserve')
-                    validate_private(reservation); reservation.unlink()
-                    self._files.pop(channel)
-                self._collect(channel, max(self.limits.segment_bytes, len(raw)))
-                self._numbers[channel] += 1
-                if self._numbers[channel] > 999999: raise RuntimeError('Segment identifiers exhausted')
-                path = self.directory / f'{channel}-{self._numbers[channel]:06d}.jsonl'
-                handle = private_open(path)
-                reservation = path.with_name(path.name + '.reserve')
-                try:
-                    atomic_json(reservation, encoded({'bytes': max(self.limits.segment_bytes, len(raw))}))
-                except Exception:
-                    handle.close(); path.unlink(missing_ok=True); raise
-                self._files[channel] = (path, handle)
-                self._segments.append({'name': path.name, 'channel': channel, 'first_seq': event['seq'], 'last_seq': event['seq']})
-                current = (path, handle)
-        # Capacity is reserved at segment creation under the global lock. Every
-        # append consumes that credit, rather than rescanning all private ACLs
-        # while holding a shared lock for each short operation.
+            if current:
+                current[1].flush(); os.fsync(current[1].fileno()); current[1].close()
+                self._files.pop(channel)
+            self._numbers[channel] += 1
+            if self._numbers[channel] > 999999: raise RuntimeError('Segment identifiers exhausted')
+            path = self.directory / f'{channel}-{self._numbers[channel]:06d}.jsonl'
+            # Rotation is rare: re-check the whole ancestor chain and the
+            # folder's ACL, since it may have been swapped since start-up.
+            validate_private(self.directory, directory=True)
+            current = (path, private_open(path, trusted=self.directory))
+            self._files[channel] = current
+            self._segments.append({'name': path.name, 'channel': channel, 'first_seq': event['seq'], 'last_seq': event['seq']})
         handle = current[1]; handle.seek(0, os.SEEK_END); offset = handle.tell()
-        if offset + len(raw) > max(self.limits.segment_bytes, len(raw)):
-            raise RuntimeError('Active segment exceeded its reservation')
         try:
             handle.write(raw); handle.flush()
         except Exception:
             handle.seek(offset); handle.truncate(); raise
+        self._used[channel] += len(raw)
         segment = next(s for s in self._segments if s['name'] == current[0].name)
         segment['last_seq'] = event['seq']
         with self._condition: self._written = event['seq']
 
-    def _sync(self, *, metadata: bool = True) -> bool:
+    def _sync(self, *, metadata: bool) -> None:
         for _, handle in self._files.values(): handle.flush(); os.fsync(handle.fileno())
         with self._condition:
             self._synced = self._written; self._last_sync = utc()
         if metadata:
-            lock = FileLock(self.root/'store.lock')
-            try:
-                lock.acquire(timeout=0.25)
-            except BlockingIOError:
-                # Event bytes are already synced. Retry shared metadata without
-                # reporting data loss or requeueing an already-written event.
-                with self._condition:
-                    self._metadata_pending = True
-                    self._metadata_deferred = min(self._metadata_deferred + 1, 2**63 - 1)
-                return False
-            try:
-                with self._condition: self._metadata_pending = False
-                self._write_manifest()
-            except Exception:
-                with self._condition: self._metadata_pending = True
-                raise
-            finally:
-                lock.release()
-        return True
+            self._write_manifest()
+
+    def _next_item(self):
+        with self._condition:
+            if not self._normal and not self._critical:
+                if self._stopping: return None, True
+                self._condition.wait(timeout=self.limits.sync_seconds)
+            candidates = [q for q in (self._normal, self._critical) if q]
+            if not candidates: return None, False
+            q = min(candidates, key=lambda q: q[0][0]); item = q.popleft()
+            if q is self._critical: self._critical_bytes -= item[3]
+            else: self._normal_bytes -= item[3]
+            return item, False
+
+    def _report_loss(self) -> None:
+        with self._condition:
+            # A loss event could not be stored either: publishing it would only
+            # drop again and loop. The counts stay in health (manifest).
+            if not self._loss_pending or self._stopping or self._summary_full: return
+            pending, first, last = self._loss_pending, self._loss_first, self._loss_last
+            self._loss_pending = 0; self._loss_first = self._loss_last = None
+        outcome = self.publish(self._producer_event('loss', {'dropped_count': pending,
+            'loss_first_seq': first, 'loss_last_seq': last}))
+        if outcome != 'accepted':
+            with self._condition:
+                self._loss_pending += pending
+                if first is not None: self._loss_first = first
+                if last is not None: self._loss_last = last
 
     def _writer(self) -> None:
         synced_at = time.monotonic()
         try:
             while True:
-                with self._condition:
-                    if not self._normal and not self._critical:
-                        if self._stopping: break
-                        self._condition.wait(timeout=self.limits.sync_seconds)
-                    candidates = [q for q in (self._normal,self._critical) if q]
-                    item = None
-                    if candidates:
-                        q = min(candidates,key=lambda q:q[0][0]); item = q.popleft()
-                        if q is self._critical: self._critical_bytes -= item[3]
-                        else: self._normal_bytes -= item[3]
+                item, done = self._next_item()
+                if done: break
                 written = False
                 try:
                     if item:
-                        self._write_event(item[1],item[2])
+                        self._write_event(item[1], item[2])
                         written = True
-                    if time.monotonic()-synced_at >= self.limits.sync_seconds or (item and item[2]['phase'] in ('completed','failed','denied','closed')):
-                        due = time.monotonic()-synced_at >= self.limits.sync_seconds
-                        # During bounded shutdown only the final manifest needs
-                        # publishing. Still sync every terminal event's bytes.
-                        synced = self._sync(metadata=due and not self._stopping)
-                        if due and synced: synced_at = time.monotonic()
+                    due = time.monotonic() - synced_at >= self.limits.sync_seconds
+                    if due or (item and item[2]['phase'] in _TERMINAL):
+                        # An idle tick with nothing new writes nothing at all.
+                        metadata = due and not self._stopping and self._metadata_due()
+                        with self._condition: unsynced = self._written != self._synced
+                        if unsynced or metadata: self._sync(metadata=metadata)
+                        if due: synced_at = time.monotonic()
                 except Exception as exc:
                     self.note_failure(type(exc).__name__)
                     if item and not written:
-                        with self._condition: self._drop(item[1],item[0])
+                        with self._condition: self._drop(item[1], item[0])
                     # Avoid a busy loop on a stalled/broken disk. The bounded
                     # admission queues keep producer calls independent.
-                    time.sleep(min(0.05,self.limits.sync_seconds))
-                with self._condition:
-                    if self._loss_pending and not self._stopping:
-                        pending=self._loss_pending; self._loss_pending=0
-                        first,last=self._loss_first,self._loss_last
-                        self._loss_first=self._loss_last=None
-                    else: pending=0
-                if pending:
-                    outcome=self.publish(self._producer_event('loss',{'dropped_count':pending,
-                        'loss_first_seq':first, 'loss_last_seq':last}))
-                    if outcome != 'accepted':
-                        with self._condition:
-                            self._loss_pending += pending
-                            if first is not None: self._loss_first = first
-                            if last is not None: self._loss_last = last
-            # The final manifest below contains the synced watermark and closed
-            # state. Avoid a redundant full catalog scan and intermediate write,
-            # especially while several producers share the Windows ACL boundary.
+                    time.sleep(min(0.05, self.limits.sync_seconds))
+                self._report_loss()
             self._sync(metadata=False)
             self._manifest['closed'] = True
             self._manifest['closed_at'] = utc()
-            # A competing producer may be publishing its final manifest too.
-            # Use the remaining bounded close budget rather than abandoning
-            # already-synced events after the ordinary 250 ms lock attempt.
-            with self._condition:
-                remaining = max(0, self._shutdown_deadline - time.monotonic())
-            lock = FileLock(self.root/'store.lock').acquire(timeout=remaining)
-            try:
-                for path,_ in self._files.values():
-                    reservation = path.with_name(path.name + '.reserve')
-                    if reservation.exists(): validate_private(reservation); reservation.unlink()
-                with self._condition: self._metadata_pending = False
-                self._write_manifest()
-            finally:
-                lock.release()
+            self._write_manifest()
             with self._condition: self._closed = True
         except Exception as exc:
             self.note_failure(type(exc).__name__)
         finally:
             with self._condition:
                 self._available = False
-            for _,handle in self._files.values():
+            for _, handle in self._files.values():
                 try: handle.close()
                 except OSError: pass
-            if self._owner: self._owner.release(); self._owner=None
+            if self._closed: self.end_run('closed')
+            self._release_locks()
 
     def close(self, deadline_seconds: float = 2) -> str:
-        if self.settings.mode=='off': return 'drained'
+        if self.settings.mode == 'off': return 'drained'
         budget = max(0, min(deadline_seconds, 2))
         with self._condition:
-            already=self._stopping
+            already = self._stopping
         if not already: self.publish(self._producer_event('closed'))
         with self._condition:
-            if not self._stopping:
-                self._shutdown_deadline = time.monotonic() + budget
-            self._stopping=True; self._condition.notify_all()
+            self._stopping = True; self._condition.notify_all()
         if self._thread: self._thread.join(timeout=budget)
+        else: self._release_locks()
         return 'drained' if self._closed else 'incomplete'

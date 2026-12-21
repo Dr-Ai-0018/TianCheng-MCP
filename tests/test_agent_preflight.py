@@ -9,10 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from tiancheng_mcp.agent_preflight import inspect_windows_codex_home
+from tiancheng_mcp import agent_preflight, codex_home_check
+from tiancheng_mcp.codex_home_check import inspect_windows_codex_home
 from tiancheng_mcp.agent_adapters import AgentProfile
 from tiancheng_mcp.agents import AgentProfileRegistry, load_agent_profile_definitions
-import tiancheng_mcp.service as service_module
+from tiancheng_mcp import process_manager
 from tiancheng_mcp.service import TianChengService
 
 
@@ -126,7 +127,7 @@ def test_block_before_spawn_and_retry_rechecks_home(independent_workspace, tmp_p
     def fake_spawn(*args, **kwargs):
         spawned.append(True)
         raise OSError("fake-provider-stop")
-    monkeypatch.setattr("tiancheng_mcp.service.subprocess.Popen", fake_spawn)
+    monkeypatch.setattr("tiancheng_mcp.process_manager.subprocess.Popen", fake_spawn)
     if not audit_available:
         def fail_audit(**kwargs):
             raise OSError("private-audit-failure")
@@ -172,8 +173,8 @@ def test_default_home_does_not_run_independent_home_check(workspace, tmp_path, m
         raise AssertionError("must not inspect default home")
     def fake_spawn(*args, **kwargs):
         raise OSError("fake-provider-stop")
-    monkeypatch.setattr("tiancheng_mcp.service.inspect_windows_codex_home", unexpected_check)
-    monkeypatch.setattr("tiancheng_mcp.service.subprocess.Popen", fake_spawn)
+    monkeypatch.setattr(codex_home_check, "inspect_windows_codex_home", unexpected_check)
+    monkeypatch.setattr("tiancheng_mcp.process_manager.subprocess.Popen", fake_spawn)
     try:
         session = service.agent_session_create()
         with pytest.raises(OSError, match="fake-provider-stop"):
@@ -259,7 +260,7 @@ def test_fresh_home_checks_only_selected_windows_policy(independent_workspace, t
         "codex_home": str(home), "windows_home_preflight": policy,
     }])
     # Change only this module's platform selector, not os.name used by pathlib.
-    monkeypatch.setattr(service_module, "os", SimpleNamespace(**{**vars(os), "name": platform}))
+    monkeypatch.setattr(agent_preflight, "os", SimpleNamespace(**{**vars(os), "name": platform}))
     checks, spawns = [], []
     def check(path):
         checks.append(path)
@@ -267,15 +268,15 @@ def test_fresh_home_checks_only_selected_windows_policy(independent_workspace, t
     def fake_spawn(*args, **kwargs):
         spawns.append(True)
         raise OSError("fake-provider-stop")
-    monkeypatch.setattr(service_module, "inspect_windows_codex_home", check)
-    monkeypatch.setattr(service_module.subprocess, "Popen", fake_spawn)
+    monkeypatch.setattr(codex_home_check, "inspect_windows_codex_home", check)
+    monkeypatch.setattr(process_manager.subprocess, "Popen", fake_spawn)
     blocked = platform == "nt" and policy == "require-existing"
     try:
         session = service.agent_session_create(profile="independent")
         with pytest.raises(PermissionError if blocked else OSError,
                            match="sandbox_directory_missing" if blocked else "fake-provider-stop"):
             service.agent_run_start(session["session_id"], "private-prompt",
-                                   codex_options={"config": ['windows_home_preflight="none"']})
+                                   options={"config": ['windows_home_preflight="none"']})
         assert checks == ([home] if blocked else [])
         assert spawns == ([] if blocked else [True])
         rows = [json.loads(line) for line in service.audit.path.read_text(encoding="utf-8").splitlines()]
@@ -296,14 +297,14 @@ def test_remote_options_cannot_select_home_policy(workspace, tmp_path, monkeypat
     service.agent_profiles = AgentProfileRegistry(["codex"])
     def unexpected_spawn(*args, **kwargs):
         raise AssertionError("Provider must not start")
-    monkeypatch.setattr(service_module.subprocess, "Popen", unexpected_spawn)
+    monkeypatch.setattr(process_manager.subprocess, "Popen", unexpected_spawn)
     try:
         with pytest.raises(ValueError, match="Unknown Codex option fields: windows_home_preflight"):
             if action == "create":
-                service.agent_session_create(codex_defaults={"windows_home_preflight": "none"})
+                service.agent_session_create(options={"windows_home_preflight": "none"})
             else:
                 session = service.agent_session_create()
                 service.agent_run_start(session["session_id"], "private-prompt",
-                                        codex_options={"windows_home_preflight": "none"})
+                                        options={"windows_home_preflight": "none"})
     finally:
         service.shutdown()

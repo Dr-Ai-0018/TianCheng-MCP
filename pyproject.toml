@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tiancheng-local-mcp"
-version = "0.20.0"
+version = "0.21.0"
 description = "A workspace-jailed local MCP server for TianCheng on Windows and Linux"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -43,6 +43,7 @@ exclude = [
   "/.env", "/.agents/**", "/.codex/**", "/.aws/**",
   "/config/*.local.json", "/config/agent-profiles.json",
   "/config/access-policy.json", "/config/agent-sources.json", "/config/*.bak",
+  "/config/.runtime-config-history/**", "/**/.runtime-config-history/**",
   "/exec-env.allowlist", "/dist/**", "/build/**",
 ]
 # Keep the documented credential template; no real .env enters the archive.

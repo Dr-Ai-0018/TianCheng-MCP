@@ -4,9 +4,13 @@
 
 适合在聊天里整理资料、修改代码、查看差异和提交本地仓库。文件保存在你的电脑上；调用工具返回的内容会进入 ChatGPT 对话。
 
-当前版本：`0.20.0`。支持 Windows / PowerShell 7 和原生 Linux。
+当前版本：`0.21.0`。支持 Windows / PowerShell 7 和原生 Linux。
 
-0.20.0 新增 [图片预算与附件完整性校验](manual/media-budgets.md) 和 [Linux 管理菜单](manual/linux.md)。
+升级前请查看 [参数迁移说明](CHANGELOG.md) 和 [任务持久化](manual/runtime-state.md)。持久化默认关闭。
+
+**升级前请检查命令权限。** 服务开启命令执行时，Claude Code 和 Pi 的 `workspace-write` 会话可用宿主用户身份执行命令。即使 Claude 的 `trusted-shell` 为 `off`，Claude 也能按自身规则决定是否执行。开启该档位会预先放行全部 Shell 命令。只需问答时请选 `read-only`。详见 [Agent 权限](manual/agents.md)。
+
+[网页桥接](manual/remote-bridge.md) 需要手动启动。配置反向代理后，请逐个批准来源 IP 并设置有期限的令牌。仅处理文件时选择 SAFE。DEV 会向获准的远程调用方提供命令执行能力。
 
 ## 先跑通一次
 
@@ -53,6 +57,7 @@ Linux 用户见 [Linux 使用说明](manual/linux.md)。其他支持 stdio 的 M
 | 启停、重启、检查状态和日志 | [运行维护](manual/operations.md) |
 | 本机查看执行时间线、记录缺失与诊断导出 | [执行记录](manual/execution-records.md) |
 | 查询长任务、管理常驻进程 | [后台任务与进程](manual/jobs-and-processes.md) |
+| 不用 Tunnel，让 GPT Work 模式直接调用 | [网页桥接](manual/remote-bridge.md) |
 | 使用 Codex / Claude / Pi | [本地 Agent](manual/agents.md) |
 | Linux 部署 | [Linux 使用说明](manual/linux.md) |
 | 参与开发、运行测试 | [开发说明](manual/development.md) |

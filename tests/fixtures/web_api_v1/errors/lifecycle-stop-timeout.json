@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_c66a1acf74c033d4be75a22b3b969f6d",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": null,
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": [
+    {
+      "code": "SERVICE_STOP_TIMEOUT",
+      "category": "lifecycle",
+      "message": "服务未在时限内停止，当前状态未知。",
+      "retryable": true,
+      "field": null,
+      "details": {
+        "actual_generation": "gen_572b916b47c8738c67517ae9b343ccdf"
+      },
+      "retry_after_ms": null
+    }
+  ]
+}

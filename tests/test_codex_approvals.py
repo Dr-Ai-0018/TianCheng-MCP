@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from tiancheng_mcp.agent_approvals import ManualApprovalParser, load_manual_profile
-from tiancheng_mcp.agent_adapters import normalize_codex_options, summarize_codex_options
+from tiancheng_mcp.codex_approvals import ManualApprovalParser, load_manual_profile
+from tiancheng_mcp.codex_options import normalize_codex_options, summarize_codex_options
 
 
 def parser(**options):

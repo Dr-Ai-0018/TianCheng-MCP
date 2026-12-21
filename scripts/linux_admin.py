@@ -303,8 +303,10 @@ def main(argv=None) -> int:
     parser.add_argument('--cursor')
     parser.add_argument('--text', action='store_true', help='Explicit compatibility text menu')
     parser.add_argument('action', nargs='?', default='menu', choices=(
-        'menu','status','policy','policy-list','validate','explain','records','connect','stop','restart','install'))
+        'menu','status','policy','policy-list','validate','explain','records','settings',
+        'connect','stop','restart','install'))
     parser.add_argument('path', nargs='?')
+    parser.add_argument('argument', nargs='?')
     args = parser.parse_args(argv)
     if os.name != 'posix': parser.error('tc 管理入口需要原生 Linux/POSIX')
     try:
@@ -315,8 +317,9 @@ def main(argv=None) -> int:
         if args.action == 'install':
             show(install(args.config, manager, args.prefix)); return 0
         admin = Admin(config, manager, args.state or Path(config['runtime_root']).parent/'tc-admin')
-        if args.action in ('menu','policy','connect','stop','restart') and not sys.stdin.isatty():
-            raise ValueError('交互动作需要终端；只读检查可用 tc status / policy-list / validate / explain / records')
+        if args.action in ('menu','policy','connect','stop','restart') or (args.action == 'settings' and not args.path):
+            if not sys.stdin.isatty():
+                raise ValueError('交互动作需要终端；只读检查可用 tc settings list/find/explain/diff/validate')
         if args.action in ('menu','policy'):
             import runpy
             frontend = runpy.run_path(str(Path(__file__).with_name('linux_tui.py')))
@@ -331,6 +334,24 @@ def main(argv=None) -> int:
             kind, report = admin.records(args.path or '', args.cursor)
             print('\n'.join(report_lines(kind, report)))
         elif args.action == 'status': show(admin.manager_action('status'))
+        elif args.action == 'settings':
+            if not args.path:
+                import runpy
+                frontend = runpy.run_path(str(Path(__file__).with_name('linux_tui.py')))
+                frontend['run'](admin, args.config, 'settings', text=args.text)
+                return 0
+            from tiancheng_mcp.settings_admin import build_catalog, query_catalog
+            command = args.path or 'list'
+            if command not in ('list', 'find', 'explain', 'diff', 'validate'):
+                raise ValueError('settings 只支持 list/find/explain/diff/validate')
+            argument = None
+            if command in ('find', 'explain'):
+                argument = args.argument or (input('关键词或设置 ID：').strip() if sys.stdin.isatty() else None)
+                if not argument:
+                    raise ValueError('settings find/explain 需要关键词或设置 ID')
+            local = Path(config['launcher_local_config'])
+            result = query_catalog(build_catalog(local.parent, local), command, argument)
+            show(result)
         else: runtime(admin, args.action)
         return 0
     except (EOFError, KeyboardInterrupt):

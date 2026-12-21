@@ -62,6 +62,13 @@ class JobRecord:
     observation_context: Any = None
     observer: Callable[['JobRecord', str], None] | None = None
     observation_ready: threading.Event = field(default_factory=threading.Event)
+    historical: bool = False
+    result_scope: dict[str, Any] = field(default_factory=dict)
+    result_availability: str = 'available'
+    persistence_error: str | None = None
+    result_projection: dict[str, Any] = field(default_factory=dict)
+    result_unavailable_reason: str | None = None
+    recovery_reason: str | None = None
 
     def observe(self, phase: str) -> None:
         if self.observer is not None:
@@ -83,10 +90,14 @@ class JobRecord:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "duration_ms": round(max(0.0, end - started) * 1000, 1),
-            "result_available": self.state == "succeeded" and self.result is not None,
+            "result_available": self.state == "succeeded" and self.result is not None and self.result_availability == 'available',
             "error": self.error,
             "error_type": self.error_type,
-            **{key: value for key, value in self.metadata.items() if key not in {"grant_id"}},
+            **{key: value for key, value in self.metadata.items() if key not in {"grant_id"} and not key.startswith('_')},
+            **({'historical':True,'result_availability':self.result_availability,
+                'result_unavailable_reason':self.result_unavailable_reason,
+                'recovery_reason':self.recovery_reason} if self.historical else {}),
+            **({'persistence_error':self.persistence_error} if self.persistence_error else {}),
         }
 
 
@@ -100,6 +111,9 @@ class JobManager:
         max_queue: int = 64,
         max_records: int = 256,
         retention_seconds: int = 3600,
+        store=None,
+        snapshot=None,
+        authorize_history=None,
     ) -> None:
         if workers < 1 or workers > 16:
             raise ValueError("workers must be between 1 and 16")
@@ -110,6 +124,7 @@ class JobManager:
         self._max_records = max_records
         self._retention_seconds = retention_seconds
         self._stopping = threading.Event()
+        self.store, self.snapshot, self.authorize_history = store, snapshot, authorize_history
         self._workers: list[threading.Thread] = []
         for index in range(workers):
             worker = threading.Thread(
@@ -130,6 +145,7 @@ class JobManager:
         idempotency_fingerprint: str | None = None,
         observation_context: Any = None,
         observer: Callable[[JobRecord, str], None] | None = None,
+        result_scope: dict[str, Any] | None = None,
     ) -> JobRecord:
         if self._stopping.is_set():
             raise RuntimeError("Job manager is shutting down")
@@ -147,6 +163,7 @@ class JobManager:
             metadata=dict(metadata or {}),
             observation_context=observation_context,
             observer=observer,
+            result_scope=dict(result_scope or {}),
         )
         with self._lock:
             if self._stopping.is_set():
@@ -161,10 +178,19 @@ class JobManager:
                         idempotency_fingerprint,
                     ):
                         raise ValueError("idempotency_key was already used for a different operation")
+                    if self.authorize_history is not None:
+                        self.authorize_history(existing_record.result_scope)
                     return existing_record
             self._reclaim_capacity_locked()
             if len(self._records) >= self._max_records:
                 raise RuntimeError("Too many retained jobs; wait for old jobs to expire")
+            if self._queue.full():
+                raise RuntimeError('Job queue is full; retry after current jobs finish')
+            if self.store is not None:
+                previous = self.store.reserve_job(record.job_id, self._snapshot(record)[0],
+                    idempotency_key, idempotency_fingerprint or operation)
+                if previous is not None:
+                    return self.get(previous)
             self._records[record.job_id] = record
             if idempotency_key is not None:
                 self._idempotency[idempotency_key] = (
@@ -183,6 +209,47 @@ class JobManager:
             record.observe('queued')
         finally:
             record.observation_ready.set()
+        return record
+
+    def _snapshot(self, record):
+        if self.snapshot is not None:
+            return self.snapshot(record)
+        return ({'operation':record.operation,'status':record.status(),'authority':record.result_scope},
+                {'result':record.result} if record.state=='succeeded' else None)
+
+    def _persist(self, record):
+        if self.store is not None:
+            metadata,body=self._snapshot(record)
+            self.store.put('job',record.job_id,metadata,body,state=record.state)
+
+    def _persist_control(self, record):
+        try:self._persist(record)
+        except Exception as exc:record.persistence_error=type(exc).__name__
+
+    def _restore(self, job_id):
+        saved=self.store.get('job',job_id,body=False)
+        meta=saved['metadata']
+        scope=meta.get('authority',{})
+        if self.authorize_history is not None:
+            self.authorize_history(scope)
+        saved=self.store.get('job',job_id)
+        status=meta.get('status',{})
+        record=JobRecord(job_id,meta['operation'],lambda _:None, historical=True,result_scope=scope)
+        for name in ('created_at','started_at','finished_at','cancel_requested','error','error_type'):
+            if name in status:setattr(record,name,status[name])
+        record.state=saved['state']
+        record.result_availability=saved['availability']
+        record.result_projection=meta.get('result_projection',{})
+        record.result_unavailable_reason=meta.get('result_unavailable_reason')
+        record.recovery_reason=meta.get('recovery_reason')
+        if record.state in {'queued','starting','running'}:
+            record.recovery_reason=record.recovery_reason or 'runtime_record_unavailable'
+            record.state='interrupted' if record.state=='queued' else 'outcome_unknown'
+        if saved['body'] is not None:
+            record.result=saved['body'].get('result')
+        if record.error:
+            record.exception=RuntimeError(record.error)
+        record.done.set()
         return record
 
     def submit_and_wait(
@@ -214,14 +281,18 @@ class JobManager:
             "message": "Request exceeded the interactive budget; use job_status/job_result to continue.",
         }
 
-    def get(self, job_id: str) -> JobRecord:
+    def get(self, job_id: str, *, for_control: bool = False) -> JobRecord:
         if not isinstance(job_id, str) or not job_id:
             raise ValueError("job_id is required")
         with self._lock:
             self._purge_locked(time.time())
             record = self._records.get(job_id)
         if record is None:
+            if self.store is not None:
+                return self._restore(job_id)
             raise FileNotFoundError("Unknown or expired job")
+        if self.authorize_history is not None and not for_control:
+            self.authorize_history(record.result_scope)
         return record
 
     def status(self, job_id: str) -> dict[str, Any]:
@@ -233,13 +304,32 @@ class JobManager:
         with self._lock:
             self._purge_locked(time.time())
             records = list(self._records.values())
+        if self.authorize_history is not None:
+            permitted=[]
+            for record in records:
+                try:self.authorize_history(record.result_scope)
+                except (PermissionError,FileNotFoundError):continue
+                permitted.append(record)
+            records=permitted
         records.sort(key=lambda item: item.created_at, reverse=True)
         if not include_finished:
             records = [item for item in records if item.state not in {"succeeded", "failed", "cancelled", "expired"}]
+        if self.store is not None:
+            known={r.job_id for r in records}
+            for saved in self.store.list('job',limit=limit)['items']:
+                if saved['id'] not in known:
+                    try:record=self._restore(saved['id'])
+                    except (PermissionError,FileNotFoundError):continue
+                    if include_finished:records.append(record)
+            records.sort(key=lambda item:item.created_at,reverse=True)
         return {"jobs": [item.status() for item in records[:limit]], "truncated": len(records) > limit}
 
     def result(self, job_id: str) -> Any:
         record = self.get(job_id)
+        history=({'historical':True,'result_availability':record.result_availability,
+            'result_projection':record.result_projection,'result_unavailable_reason':record.result_unavailable_reason,
+            'recovery_reason':record.recovery_reason} if record.historical else {})
+        if record.persistence_error:history['persistence_error']=record.persistence_error
         if not record.done.is_set():
             return {"job_id": job_id, "state": record.state, "ready": False}
         if record.error is not None:
@@ -249,11 +339,13 @@ class JobManager:
                 "ready": True,
                 "error": record.error,
                 "error_type": record.error_type,
+                **history,
             }
-        return {"job_id": job_id, "state": record.state, "ready": True, "result": record.result}
+        return {"job_id": job_id, "state": record.state, "ready": True, "result": record.result,
+                **history}
 
     def cancel(self, job_id: str, reason: str = "") -> dict[str, Any]:
-        record = self.get(job_id)
+        record = self.get(job_id,for_control=True)
         with self._lock:
             if record.done.is_set():
                 return {**record.status(), "already_finished": True}
@@ -266,6 +358,7 @@ class JobManager:
             status = record.status()
         status["reason"] = (reason or "cancelled by caller")[:500]
         record.observe('cancel_requested')
+        self._persist_control(record)
         if record.started_at is None and record.done.is_set():
             record.observe('cancelled')
         status["accepted"] = True
@@ -295,6 +388,7 @@ class JobManager:
                     record.finished_at = time.time()
                     record.done.set()
         for record in records:
+            self._persist_control(record)
             record.observe('cancel_requested')
             if record.started_at is None:
                 record.observe('expired')
@@ -328,6 +422,13 @@ class JobManager:
             if remaining <= 0:
                 break
             worker.join(timeout=remaining)
+        for record in records:
+            if not record.done.is_set():
+                record.state='outcome_unknown'
+                record.error='Server stopped before task completion was confirmed'
+                record.error_type='ShutdownUnconfirmed'
+            try:self._persist(record)
+            except Exception as exc:record.persistence_error=type(exc).__name__
 
     def _worker_loop(self) -> None:
         while not self._stopping.is_set():
@@ -349,6 +450,7 @@ class JobManager:
             token = _CURRENT_CANCEL_EVENT.set(record.cancel_event)
             job_token = _CURRENT_JOB_ID.set(record.job_id)
             try:
+                self._persist(record)  # Required before invoking the operation.
                 result = record.runner(record.cancel_event)
                 with self._lock:
                     if record.metadata.get("grant_revoked"):
@@ -394,6 +496,8 @@ class JobManager:
                 _CURRENT_JOB_ID.reset(job_token)
                 with self._lock:
                     record.finished_at = time.time()
+                try:self._persist(record)
+                except Exception as exc:record.persistence_error=type(exc).__name__
                 record.observe('completed')
                 with self._lock:
                     record.done.set()

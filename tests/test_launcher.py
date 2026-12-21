@@ -696,6 +696,8 @@ def test_launcher_agent_status_is_local_only_and_does_not_create_policy(
     assert {item["provider"] for item in payload["providers"]} == {
         "codex",
         "claude-code",
+        "agy",
+        "pi",
     }
     assert payload["sources"] == []
     assert not source_policy.exists()

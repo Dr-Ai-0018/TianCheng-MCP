@@ -384,3 +384,51 @@ def test_tee_keeps_draining_after_output_breaks(tmp_path, failure, phase):
     assert stream.closed
     assert supervisor.recover_event.is_set()
     assert supervisor.failure_reason == "client_internal_without_upstream"
+
+
+def _config() -> LauncherConfig:
+    return LauncherConfig(tunnel_client=Path(sys.executable), profile_dir=None,
+                          health_base_url="http://127.0.0.1:8080", settings=SupervisorSettings.from_mapping(None))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows job object")
+def test_stopping_lets_the_mcp_server_close_on_its_own_before_the_hard_kill(monkeypatch, tmp_path: Path) -> None:
+    supervisor = TunnelSupervisor(config=_config(), profile="test", state_path=tmp_path / "state.json")
+    marker, closed, stuck = tmp_path / "started", tmp_path / "closed", tmp_path / "stuck"
+    server = f"import pathlib,sys; sys.stdin.read(); pathlib.Path({str(closed)!r}).write_text('ok')"
+    hung = f"import pathlib,time; time.sleep(8); pathlib.Path({str(stuck)!r}).write_text('bad')"
+    tunnel = ("import pathlib,subprocess,sys,time; "
+              f"subprocess.Popen([sys.executable, '-c', {server!r}], stdin=subprocess.PIPE); "
+              f"subprocess.Popen([sys.executable, '-c', {hung!r}]); "
+              f"pathlib.Path({str(marker)!r}).write_text('ready'); time.sleep(30)")
+    monkeypatch.setattr(supervisor, "_command", lambda: [sys.executable, "-c", tunnel])
+    try:
+        supervisor._spawn()
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+    finally:
+        started = time.monotonic()
+        supervisor._stop_child()
+    assert closed.read_text() == "ok"  # input ended, it finished by itself
+    assert time.monotonic() - started < 5
+    time.sleep(7)
+    assert not stuck.exists()  # anything still running after the grace period is killed
+
+
+def test_window_close_records_the_end_when_the_main_loop_cannot_finish_in_time(tmp_path: Path) -> None:
+    calls = []
+
+    class Observation:
+        def finished(self, state): calls.append(("finished", state))
+        def close(self, deadline): calls.append(("close", deadline))
+
+    supervisor = TunnelSupervisor(config=_config(), profile="test", state_path=tmp_path / "state.json",
+                                  observation=Observation())
+    supervisor.window_closed(0.2)
+    assert supervisor.stop_event.is_set() and supervisor.stop_reason == "window_closed"
+    assert calls == [("finished", "window_closed"), ("close", 0.1)]
+    supervisor.finished_event.set()
+    calls.clear(); supervisor.window_closed(0.2)
+    assert calls == []  # the normal path finished: nothing recorded twice

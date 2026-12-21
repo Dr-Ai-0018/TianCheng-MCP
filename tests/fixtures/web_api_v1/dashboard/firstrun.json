@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_f0486db46bb9712a00816e2d5b24af4e",
+  "server_revision": "srv_d49c66b8d33f3383df58bfa68d7bc108",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "runtime": {
+      "service": {
+        "state": "stopped",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "tunnel": {
+        "state": "unverified",
+        "reason_code": "not_configured",
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "mcp_roundtrip": {
+        "state": "unverified",
+        "reason_code": "not_configured",
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "active_config": {
+        "state": "runtime_unknown",
+        "reason_code": "service_not_running",
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "generation": null
+    },
+    "workspace": null,
+    "presets": {
+      "active_preset_id": null,
+      "next_start_preset_id": null,
+      "value_state": "runtime_unknown",
+      "reason_code": "not_configured"
+    },
+    "pending_restart_count": 0,
+    "pending_restart_reason": null,
+    "attention": [
+      {
+        "code": "setup_incomplete",
+        "severity": "info",
+        "message": "完成首次配置后才能启动服务。",
+        "target_page": "setup",
+        "request_id": null,
+        "setting_id": null
+      }
+    ],
+    "stats": {
+      "since": "2026-10-25T10:00:00.000Z",
+      "requests": null,
+      "requests_reason": "persistence_disabled",
+      "failed": null,
+      "failed_reason": "persistence_disabled",
+      "attention": 1,
+      "pending_approvals": 0,
+      "pending_approvals_reason": null
+    },
+    "recent_requests": null,
+    "recent_requests_reason": "persistence_disabled",
+    "storage": {
+      "enabled": false,
+      "state": "disabled",
+      "reason_code": "persistence_disabled",
+      "admission_ready": true,
+      "admission_reason": null,
+      "records_used": null,
+      "records_max": null,
+      "database_bytes_used": null,
+      "database_bytes_max": null,
+      "result_bytes_used": null,
+      "result_bytes_max": null,
+      "recovered_tasks": null,
+      "last_error_code": null,
+      "metadata_retention_seconds": null,
+      "result_retention_seconds": null,
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "last_receipt": null
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    },
+    {
+      "code": "RUNTIME_UNKNOWN_ACTIVE",
+      "message": "服务未运行，当前生效值未知；下次启动值仍可查询。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

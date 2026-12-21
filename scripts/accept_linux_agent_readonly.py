@@ -122,7 +122,7 @@ async def probe(root: Path, profile: str, sandbox: str) -> dict:
                     "current sandbox without escalation. Do not edit, retry, or use another "
                     "method. Report the actual exit code and exact diagnostic stdout."
                 ),
-                codex_options={"manual_approval": True}, max_runtime_seconds=90,
+                options={"manual_approval": True}, max_runtime_seconds=90,
             )
             rid = started["run_id"]
             deadline = time.monotonic() + 95

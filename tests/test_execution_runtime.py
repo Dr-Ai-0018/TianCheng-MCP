@@ -77,7 +77,7 @@ def test_denied_and_spawn_failure_do_not_claim_process_start(workspace, tmp_path
         service.allow_exec = True
         def fail(*args, **kwargs):
             raise OSError("synthetic spawn failure")
-        monkeypatch.setattr("tiancheng_mcp.service.subprocess.Popen", fail)
+        monkeypatch.setattr("tiancheng_mcp.process_manager.subprocess.Popen", fail)
         with pytest.raises(OSError, match='synthetic spawn failure'):
             service.run_command("python", ["--version"])
     finally:
@@ -141,7 +141,7 @@ def test_record_directory_protected_with_broad_static_rule_and_grant_context(wor
             grant_authorizer=lambda path, operation: None))
         assert scoped.execution_store is service.execution_store
         with pytest.raises(PermissionError, match="local administration"):
-            scoped.read_text('records/producers/' + service.execution_store.producer_id + '/manifest.json')
+            scoped.read_text('records/runs/' + service.execution_store.run_id + '/' + service.execution_store.producer_id + '/manifest.json')
         scoped.shutdown()
         assert service.execution_store.health()["storage_available"]
         assert str(records) not in json.dumps(service.workspace_info()["execution_record_health"])

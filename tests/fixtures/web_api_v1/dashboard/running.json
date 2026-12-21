@@ -1,0 +1,233 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_0cb3afc3231f4b05291d8f632db9552c",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "runtime": {
+      "service": {
+        "state": "running",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "tunnel": {
+        "state": "verified",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "mcp_roundtrip": {
+        "state": "verified",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "active_config": {
+        "state": "readable",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "generation": "gen_572b916b47c8738c67517ae9b343ccdf"
+    },
+    "workspace": {
+      "label": "demo-app",
+      "path": "D:\\Projects\\demo-app",
+      "sensitivity": "local_identity"
+    },
+    "presets": {
+      "active_preset_id": "workspace",
+      "next_start_preset_id": "workspace",
+      "value_state": "active",
+      "reason_code": null
+    },
+    "pending_restart_count": 2,
+    "pending_restart_reason": null,
+    "attention": [
+      {
+        "code": "approval_pending",
+        "severity": "warning",
+        "message": "1 个外部目录授权等待你批准。",
+        "target_page": "requests",
+        "request_id": "req_grant_711430f6164e93803d93428bc1fab80f",
+        "setting_id": null
+      },
+      {
+        "code": "request_failed",
+        "severity": "error",
+        "message": "uv run pytest -q 退出码 1。",
+        "target_page": "requests",
+        "request_id": "req_call_420fce314175df402adbeae3cfbbb856",
+        "setting_id": null
+      }
+    ],
+    "stats": {
+      "since": "2026-10-25T10:00:00.000Z",
+      "requests": 37,
+      "requests_reason": null,
+      "failed": 3,
+      "failed_reason": null,
+      "attention": 2,
+      "pending_approvals": 1,
+      "pending_approvals_reason": null
+    },
+    "recent_requests": [
+      {
+        "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+        "kind": "agent_run",
+        "session_id": "sess_e8bc163c82eee18733288c7d4ac636db",
+        "run_id": "run_82f3e9c695dc6b8d1b11818d5701919e",
+        "job_id": null,
+        "process_id": null,
+        "invocation_id": "4cd9b7672d7fbee8fb51fb1e049f6903",
+        "grant_request_id": null,
+        "tool": "agent_run",
+        "title": "让 Codex 修复失败的测试",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": "Codex",
+        "state": "running",
+        "state_reason": null,
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-26T00:28:12.000Z",
+        "updated_at": "2026-10-26T00:28:30.000Z",
+        "finished_at": null,
+        "duration_ms": null,
+        "result_availability": "pending",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "needs_approval": false
+      },
+      {
+        "request_id": "req_call_420fce314175df402adbeae3cfbbb856",
+        "kind": "tool_call",
+        "session_id": null,
+        "run_id": null,
+        "job_id": null,
+        "process_id": null,
+        "invocation_id": "420fce314175df402adbeae3cfbbb856",
+        "grant_request_id": null,
+        "tool": "run_command",
+        "title": "uv run pytest -q",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": null,
+        "state": "failed",
+        "state_reason": "exit_code_nonzero",
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-26T00:26:40.000Z",
+        "updated_at": "2026-10-26T00:26:48.100Z",
+        "finished_at": "2026-10-26T00:26:48.100Z",
+        "duration_ms": 8100,
+        "result_availability": "available",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "needs_approval": false
+      },
+      {
+        "request_id": "req_call_9a83c6cb1126d93de4a30715b28f1f4b",
+        "kind": "tool_call",
+        "session_id": null,
+        "run_id": null,
+        "job_id": null,
+        "process_id": null,
+        "invocation_id": "9a83c6cb1126d93de4a30715b28f1f4b",
+        "grant_request_id": null,
+        "tool": "write_text",
+        "title": "写入 src/app/config.py",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": null,
+        "state": "completed",
+        "state_reason": null,
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-26T00:25:03.000Z",
+        "updated_at": "2026-10-26T00:25:03.200Z",
+        "finished_at": "2026-10-26T00:25:03.200Z",
+        "duration_ms": 200,
+        "result_availability": "available",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "needs_approval": false
+      },
+      {
+        "request_id": "req_call_6ed5045938d710d075142228a0a53aed",
+        "kind": "tool_call",
+        "session_id": null,
+        "run_id": null,
+        "job_id": null,
+        "process_id": null,
+        "invocation_id": "6ed5045938d710d075142228a0a53aed",
+        "grant_request_id": null,
+        "tool": "git_status",
+        "title": "查看仓库状态",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": null,
+        "state": "completed",
+        "state_reason": null,
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-26T00:22:17.000Z",
+        "updated_at": "2026-10-26T00:22:17.400Z",
+        "finished_at": "2026-10-26T00:22:17.400Z",
+        "duration_ms": 400,
+        "result_availability": "available",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "needs_approval": false
+      },
+      {
+        "request_id": "req_grant_711430f6164e93803d93428bc1fab80f",
+        "kind": "access_request",
+        "session_id": null,
+        "run_id": null,
+        "job_id": null,
+        "process_id": null,
+        "invocation_id": "0016cf5ed68e5a5349722594ae8f5926",
+        "grant_request_id": "711430f6164e93803d93428bc1fab80f",
+        "tool": "external_access_request",
+        "title": "申请读取 D:\\Shared\\specs",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": null,
+        "state": "accepted",
+        "state_reason": "waiting_approval",
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-26T00:20:05.000Z",
+        "updated_at": "2026-10-26T00:28:30.000Z",
+        "finished_at": null,
+        "duration_ms": null,
+        "result_availability": "pending",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "needs_approval": true
+      }
+    ],
+    "recent_requests_reason": null,
+    "storage": {
+      "enabled": true,
+      "state": "healthy",
+      "reason_code": null,
+      "admission_ready": true,
+      "admission_reason": null,
+      "records_used": 812,
+      "records_max": 4096,
+      "database_bytes_used": 18874368,
+      "database_bytes_max": 134217728,
+      "result_bytes_used": 5242880,
+      "result_bytes_max": 33554432,
+      "recovered_tasks": 1,
+      "last_error_code": null,
+      "metadata_retention_seconds": 604800,
+      "result_retention_seconds": 86400,
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "last_receipt": {
+      "receipt_id": "rcpt_ca6cb4bea7c5b95f3312897dfc0cd551",
+      "committed_at": "2026-10-25T23:50:00.000Z",
+      "label": "附件导入改为直连",
+      "pending_restart": true
+    }
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

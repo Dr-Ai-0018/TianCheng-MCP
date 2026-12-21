@@ -71,7 +71,7 @@ async def test_safe_stdio_catalog_budget_progress_and_boundaries(setup_catalog):
         '--agent-profiles', str(f.config.parent / 'no-profiles.json'),
         '--agent-env-file', str(f.config.parent / 'no-agent.env'),
         '--launcher-local-config', str(f.config.parent / 'no-launcher.json'),
-        '--audit-dir', str(f.config.parent / 'audit')],
+        '--audit-dir', str(f.config.parent / 'audit'), '--observability-config', '{"mode":"off"}'],
         cwd=str(Path(__file__).resolve().parents[1]), encoding='utf-8')
     async with Client(parameters, mode='legacy', raise_exceptions=False) as client:
         info = await client.call_tool('workspace_info', {})

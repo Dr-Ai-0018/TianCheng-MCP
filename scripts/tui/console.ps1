@@ -14,6 +14,7 @@ function Test-TuiConsole {
 
 function Get-TuiTextWidth {
     param([string]$Text)
+    if ($Text -cmatch '\A[\x20-\x7e─…]*\z') { return $Text.Length }
     $width = 0
     $elements = [Globalization.StringInfo]::GetTextElementEnumerator($Text)
     while ($elements.MoveNext()) {
@@ -39,7 +40,7 @@ function Format-TuiText {
     # Untrusted names/paths must not introduce terminal control sequences.
     $clean = [regex]::Replace($Text, '\x1b\[[0-?]*[ -/]*[@-~]', '')
     $clean = [regex]::Replace($clean, '[\p{Cc}\p{Cf}]', ' ')
-    if ((Get-TuiTextWidth $clean) -le $Width) { return $clean }
+    if ($clean.Length * 2 -le $Width -or (Get-TuiTextWidth $clean) -le $Width) { return $clean }
     $result = [Text.StringBuilder]::new()
     $used = 0
     $elements = [Globalization.StringInfo]::GetTextElementEnumerator($clean)
@@ -100,13 +101,19 @@ function Get-TuiStatusLines {
 }
 
 function Read-LauncherMenuChoice {
-    param([string]$Page, [string[]]$Status, [ref]$TextOnly)
+    param([string]$Page, [string[]]$Status, [ref]$TextOnly,
+        [scriptblock]$StatusReader, [hashtable]$StatusContext)
     while ($true) {
         $rich = (-not $TextOnly.Value) -and (Test-TuiConsole)
         if ($rich) {
-            $choice=Read-TuiChoice -Page $Page -Status $Status
+            $statusArguments=@{}
+            if ($StatusReader) {
+                $statusArguments=@{StatusReader=$StatusReader; StatusContext=$StatusContext; DisplayedStatus=([ref]$Status)}
+            }
+            $choice=Read-TuiChoice -Page $Page -Status $Status @statusArguments
             if ($choice -eq '__text') { $TextOnly.Value=$true; continue }
         } else {
+            if ($StatusReader) { $Status=@(& $StatusReader $StatusContext $true) }
             $info=Get-TuiPageInfo $Page
             Write-Host "`n天澄 Local MCP / $($info.Title)" -ForegroundColor Cyan
             foreach ($line in $Status) { Write-Host (Format-TuiText $line 4096) }
@@ -178,26 +185,44 @@ function Get-TuiFrame {
 
 function Write-TuiFrame {
     param([object[]]$Lines, [int]$Width, [int]$Top, [ConsoleColor]$Foreground, [ConsoleColor]$Background)
+    $tail=' ' * [Math]::Max(0,[Console]::WindowWidth - 1 - $Width)
+    $currentForeground=[Console]::ForegroundColor
+    $currentBackground=[Console]::BackgroundColor
+    [Console]::SetCursorPosition(0,$Top)
     for ($i=0; $i -lt $Lines.Count; $i++) {
-        [Console]::SetCursorPosition(0, $Top + $i)
-        [Console]::BackgroundColor=$Background
-        [Console]::ForegroundColor=$Foreground
-        switch ($Lines[$i].Style) {
-            'muted' { [Console]::ForegroundColor=[ConsoleColor]::DarkGray }
-            'group' { [Console]::ForegroundColor=[ConsoleColor]::Cyan }
-            'title' { [Console]::ForegroundColor=$Foreground }
-            'selected' { [Console]::BackgroundColor=[ConsoleColor]::DarkCyan; [Console]::ForegroundColor=[ConsoleColor]::White }
+        $lineForeground=switch ($Lines[$i].Style) {
+            'muted' { [ConsoleColor]::DarkGray }
+            'group' { [ConsoleColor]::Cyan }
+            'selected' { [ConsoleColor]::White }
+            default { $Foreground }
         }
+        $lineBackground=if ($Lines[$i].Style -eq 'selected') { [ConsoleColor]::DarkCyan } else { $Background }
+        if ($lineBackground -ne $currentBackground) {
+            [Console]::BackgroundColor=$lineBackground
+            $currentBackground=$lineBackground
+        }
+        if ($lineForeground -ne $currentForeground) {
+            [Console]::ForegroundColor=$lineForeground
+            $currentForeground=$lineForeground
+        }
+
         $text=$Lines[$i].Text
-        [Console]::Write($text + (' ' * [Math]::Max(0, $Width - (Get-TuiTextWidth $text))))
+        $line=$text + (' ' * [Math]::Max(0,$Width - (Get-TuiTextWidth $text)))
         # Clear the rest of a wide/resized window without stretching selection.
-        [Console]::BackgroundColor=$Background
-        [Console]::Write(' ' * [Math]::Max(0, [Console]::WindowWidth - 1 - $Width))
+        if ($tail.Length -and $lineBackground -ne $Background) {
+            [Console]::Write($line)
+            [Console]::BackgroundColor=$Background
+            $currentBackground=$Background
+            $line=''
+        }
+        if ($i -lt $Lines.Count-1) { [Console]::WriteLine($line + $tail) }
+        else { [Console]::Write($line + $tail) }
     }
 }
 
 function Read-TuiChoice {
-    param([ValidateSet('main','proxy','profile','key','commands','policy','agents','environment','media')][string]$Page, [string[]]$Status)
+    param([ValidateSet('main','settings','proxy','profile','key','commands','policy','agents','agent_profiles','environment','media','records','persistence','bridge')][string]$Page, [string[]]$Status,
+        [scriptblock]$StatusReader, [hashtable]$StatusContext, [ref]$DisplayedStatus)
     $items=@(Get-TuiMenuItems $Page)
     $index = if ($script:TuiSelection.ContainsKey($Page)) { [int]$script:TuiSelection[$Page] } else { 0 }
     $state=$null
@@ -210,13 +235,22 @@ function Read-TuiChoice {
             $width=[Math]::Min(112,[Console]::WindowWidth - 1); $height=[Console]::WindowHeight - 1
             $top=[Console]::WindowTop
             if ($width -lt 59 -or $height -lt 19) { return '__text' }
+            # Handle a queued key against the status already shown on screen.
+            if ($StatusReader -and $signature -and -not [Console]::KeyAvailable) {
+                $updated=@(& $StatusReader $StatusContext $false)
+                if (($updated -join "`n") -cne ($Status -join "`n")) {
+                    $Status=$updated
+                    $dirty=$true
+                }
+            }
             $size="$width/$height/$top"
             if ($dirty -or $size -ne $signature) {
                 $frame=@(Get-TuiFrame -Page $Page -Items $items -Status $Status -Index $index -Width $width -Height $height)
                 Write-TuiFrame $frame $width $top $foreground $background
+                if ($null -ne $DisplayedStatus) { $DisplayedStatus.Value=$Status }
                 $signature=$size; $dirty=$false
             }
-            if (-not [Console]::KeyAvailable) { [Threading.Thread]::Sleep(60); continue }
+            if (-not [Console]::KeyAvailable) { [Threading.Thread]::Sleep(30); continue }
             $key=[Console]::ReadKey($true)
             $result=Resolve-TuiKey -Key ([string]$key.Key) -Character ([string]$key.KeyChar) -Index $index -Items $items
             $dirty=$result.Index -ne $index; $index=$result.Index

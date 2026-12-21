@@ -43,6 +43,10 @@ def test_stdio_keyboard_interrupt_is_a_clean_shutdown(
             str(tmp_path / "audit"),
             "--pass-env",
             "EXAMPLE_AGENT_KEY",
+            "--launcher-local-config",
+            str(tmp_path / "launcher.local.json"),
+            "--agent-env-file",
+            str(tmp_path / "agent.env"),
         ]
     )
     assert service_holder and service_holder[0].stopped is True

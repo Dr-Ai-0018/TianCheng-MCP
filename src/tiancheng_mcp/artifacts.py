@@ -26,6 +26,7 @@ class Artifact:
     size: int
     sha256: str
     authorize: Callable[[], Path]
+    historical: bool = False
 
 
 class ArtifactStore:
@@ -34,8 +35,10 @@ class ArtifactStore:
         self._entries: dict[str, Artifact] = {}
         self._lock = threading.Lock()
         self._closed = False
+        self.persist = None
+        self.restore = None
 
-    def export(self, authorize: Callable[[], Path]) -> dict:
+    def export(self, authorize: Callable[[], Path], *, descriptor=None) -> dict:
         path = authorize()
         data = bounded_file_read(path, MAX_EXPORT_BYTES)
         if authorize() != path:
@@ -49,6 +52,7 @@ class ArtifactStore:
             if len(self._entries) >= self.max_items:
                 raise ValueError('Export registry is full; retry after handles expire')
             key = secrets.token_urlsafe(24)
+            if self.persist is not None:self.persist(key,entry,descriptor,self.ttl)
             self._entries[key] = entry
         return {'artifact_id': key, 'media': {'source_bytes': entry.size, 'source_sha256': entry.sha256}}
 
@@ -57,6 +61,15 @@ class ArtifactStore:
             raise ValueError('Unknown or expired export')
         with self._lock:
             entry = self._entries.get(artifact_id)
+        if entry is None and self.restore is not None:
+            restored=self.restore(artifact_id)
+            with self._lock:
+                if self._closed:raise RuntimeError('Export registry is closed')
+                now=time.monotonic()
+                self._entries={k:v for k,v in self._entries.items() if v.expires>now}
+                if len(self._entries)>=self.max_items:raise ValueError('Export registry is full')
+                entry=self._entries.setdefault(artifact_id,restored)
+        with self._lock:
             if entry is None or entry.expires <= time.monotonic():
                 self._entries.pop(artifact_id, None)
                 raise ValueError('Unknown or expired export')
@@ -84,7 +97,8 @@ class ArtifactStore:
             mime_type=MIME_TYPE, size=entry.size)], structured_content={
                 'bytes': entry.size, 'sha256': entry.sha256, 'file_name': entry.name,
                 'expires_in_seconds': max(0, int(entry.expires - time.monotonic())),
-                'scope': 'service-instance', 'download_verified': False,
+                'scope': 'workspace-runtime-history' if entry.historical else 'service-instance',
+                'historical':entry.historical,'source_revalidated':True,'download_verified': False,
             })
 
     def clear(self) -> None:

@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_96a18420dc1610ec7abb265319e468a3",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "service": {
+      "state": "unknown",
+      "reason_code": "stop_timeout",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "tunnel": {
+      "state": "unknown",
+      "reason_code": "stop_timeout",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "mcp_roundtrip": {
+      "state": "unknown",
+      "reason_code": "stop_timeout",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "active_config": {
+      "state": "runtime_unknown",
+      "reason_code": "stop_timeout",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+    "last_generation": null,
+    "started_at": "2026-10-26T00:02:31.000Z",
+    "last_known": null,
+    "operation": {
+      "operation_id": "op_6c45cb72a36e63d522aa54ed8adbd7a2",
+      "action": "stop",
+      "state": "timeout",
+      "requested_at": "2026-10-26T00:30:00.000Z",
+      "finished_at": "2026-10-26T00:30:30.000Z",
+      "reason_code": "stop_deadline_exceeded",
+      "generation_before": "gen_572b916b47c8738c67517ae9b343ccdf",
+      "generation_after": null
+    }
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

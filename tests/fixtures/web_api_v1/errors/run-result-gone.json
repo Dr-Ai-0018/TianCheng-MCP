@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_83e9becf01d751278579e6c08211a331",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": null,
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": [
+    {
+      "code": "RESULT_GONE",
+      "category": "run",
+      "message": "结果已过保留期，无法取回。",
+      "retryable": false,
+      "field": null,
+      "details": {
+        "request_id": "req_job_08243666f926aa4e5b884b8ef1fc3b93"
+      },
+      "retry_after_ms": null
+    }
+  ]
+}

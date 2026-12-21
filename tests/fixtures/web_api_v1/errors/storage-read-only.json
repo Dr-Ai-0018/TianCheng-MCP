@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_a4682e5696887e3d2ec77c170b17f5c1",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": null,
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": [
+    {
+      "code": "STATE_READ_ONLY",
+      "category": "storage",
+      "message": "持久化存储为只读，不能创建新任务。",
+      "retryable": false,
+      "field": null,
+      "details": {},
+      "retry_after_ms": null
+    }
+  ]
+}

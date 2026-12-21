@@ -43,6 +43,10 @@ def test_agent_admin_discovery_checks_only_fixed_provider_roots(tmp_path: Path) 
     claude = tmp_path / "claude-home" / "projects"
     codex.mkdir(parents=True)
     claude.mkdir(parents=True)
+    agy = tmp_path / "unused-home" / ".gemini" / "antigravity-cli"
+    agy.mkdir(parents=True)
+    pi = tmp_path / "pi-home" / "sessions"
+    pi.mkdir(parents=True)
     unrelated = tmp_path / "other" / "sessions"
     unrelated.mkdir(parents=True)
 
@@ -51,6 +55,7 @@ def test_agent_admin_discovery_checks_only_fixed_provider_roots(tmp_path: Path) 
         environment={
             "CODEX_HOME": str(codex.parent),
             "CLAUDE_CONFIG_DIR": str(claude.parent),
+            "PI_CODING_AGENT_DIR": str(pi.parent),
         },
         probe_versions=False,
     )
@@ -58,6 +63,8 @@ def test_agent_admin_discovery_checks_only_fixed_provider_roots(tmp_path: Path) 
     providers = {item["provider"]: item for item in result["providers"]}
     assert providers["codex"]["suggested_root"] == str(codex)
     assert providers["claude-code"]["suggested_root"] == str(claude)
+    assert providers["agy"]["suggested_root"] == str(agy)
+    assert providers["pi"]["suggested_root"] == str(pi)
     assert all(item["source_exists"] for item in providers.values())
     assert str(unrelated) not in json.dumps(result)
 

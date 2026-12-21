@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_ece86003954c95edfcc26d851ab0b21a",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "tunnel_id": "tunnel-demo",
+    "nodes": [
+      {
+        "node_id": "local_service",
+        "label": "本机服务",
+        "state": "verified",
+        "reason_code": null,
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": "0.21.0.dev1",
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": null
+      },
+      {
+        "node_id": "tunnel_client",
+        "label": "tunnel-client",
+        "state": "failed",
+        "reason_code": "tunnel_client_exited",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": "1.8.2",
+        "path": {
+          "label": "tunnel-client.exe",
+          "path": "D:\\Tools\\tunnel-client\\tunnel-client.exe",
+          "sensitivity": "local_identity"
+        },
+        "source": "local_config",
+        "failure": {
+          "code": "tunnel_client_exited",
+          "message": "进程以退出码 3 结束，supervisor 已重试 3 次。"
+        },
+        "next_action": "restart_service"
+      },
+      {
+        "node_id": "tunnel",
+        "label": "Tunnel",
+        "state": "unknown",
+        "reason_code": "tunnel_client_exited",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": null
+      },
+      {
+        "node_id": "mcp_roundtrip",
+        "label": "工具往返",
+        "state": "failed",
+        "reason_code": "tunnel_unavailable",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": null
+      },
+      {
+        "node_id": "agent_runtime",
+        "label": "本地 Agent",
+        "state": "partial",
+        "reason_code": "provider_not_tested",
+        "checked_at": "2026-10-26T00:28:30.000Z",
+        "version": null,
+        "path": null,
+        "source": null,
+        "failure": null,
+        "next_action": null
+      }
+    ],
+    "edges": [
+      {
+        "from_node": "tunnel",
+        "to_node": "tunnel_client",
+        "state": "unknown",
+        "label": null
+      },
+      {
+        "from_node": "tunnel_client",
+        "to_node": "local_service",
+        "state": "failed",
+        "label": "已断开"
+      },
+      {
+        "from_node": "local_service",
+        "to_node": "agent_runtime",
+        "state": "partial",
+        "label": null
+      }
+    ],
+    "secrets": [
+      {
+        "secret_kind": "tunnel_runtime_secret",
+        "configured": true,
+        "length": 64,
+        "source": "secret_store",
+        "updated_at": "2026-10-20T02:14:00.000Z",
+        "value": null
+      }
+    ],
+    "observed_at": "2026-10-26T00:28:30.000Z"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

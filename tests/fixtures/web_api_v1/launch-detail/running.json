@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_f32ef5a71edc7c3511e979a87ca457b4",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": [],
+  "data": {
+    "launch": {
+      "launch_id": "launch_01a1cfb3ab745c5c5c5c5c5c5c5c5c5c",
+      "kind": "supervisor",
+      "state": "ended",
+      "end_reason": "window_closed",
+      "closed_by": null,
+      "started_at": "2026-10-25T21:02:11.000Z",
+      "ended_at": "2026-10-25T23:40:05.000Z",
+      "attempts": 3,
+      "reconnects": 1,
+      "requests": 42,
+      "failed": 2,
+      "incomplete": false
+    },
+    "attempts": [
+      {
+        "attempt_id": "attempt_01a1cfb3ab74e1e1e1e1e1e1e1e1e1e1",
+        "origin": "supervisor",
+        "state": "ended",
+        "started_at": "2026-10-25T21:02:11.000Z",
+        "ended_at": "2026-10-25T23:40:05.000Z",
+        "shutdown_incomplete": false
+      },
+      {
+        "attempt_id": "attempt_01a1cfb3ab74e2e2e2e2e2e2e2e2e2e2",
+        "origin": "mcp",
+        "state": "ended",
+        "started_at": "2026-10-25T21:02:15.000Z",
+        "ended_at": "2026-10-25T22:15:40.000Z",
+        "shutdown_incomplete": false
+      },
+      {
+        "attempt_id": "attempt_01a1cfb3ab74e3e3e3e3e3e3e3e3e3e3",
+        "origin": "mcp",
+        "state": "ended",
+        "started_at": "2026-10-25T22:15:44.000Z",
+        "ended_at": "2026-10-25T23:40:04.000Z",
+        "shutdown_incomplete": false
+      }
+    ],
+    "requests": [
+      {
+        "request_id": "req_call_420fce314175df402adbeae3cfbbb856",
+        "kind": "tool_call",
+        "session_id": null,
+        "run_id": null,
+        "job_id": null,
+        "process_id": null,
+        "invocation_id": "420fce314175df402adbeae3cfbbb856",
+        "grant_request_id": null,
+        "tool": "run_command",
+        "title": "uv run pytest -q",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": null,
+        "state": "failed",
+        "state_reason": "exit_code_nonzero",
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-26T00:26:40.000Z",
+        "updated_at": "2026-10-26T00:26:48.100Z",
+        "finished_at": "2026-10-26T00:26:48.100Z",
+        "duration_ms": 8100,
+        "result_availability": "available",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "needs_approval": false
+      }
+    ],
+    "requests_truncated": false
+  }
+}

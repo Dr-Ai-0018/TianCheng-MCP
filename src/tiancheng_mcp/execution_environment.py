@@ -8,10 +8,17 @@ import re
 from dataclasses import dataclass
 from collections.abc import Mapping
 
-USER_ENVIRONMENT_NAMES = (
+_BASE_USER_NAMES = (
     "APPDATA", "HOME", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA",
-    "PROGRAMDATA", "SSH_AUTH_SOCK", "USERPROFILE", "CODEX_HOME",
+    "PROGRAMDATA", "SSH_AUTH_SOCK", "USERPROFILE",
 )
+
+
+def user_environment_names() -> tuple[str, ...]:
+    """User location hints, plus each provider's native-home variable."""
+    from .providers import home_environment_names  # the providers import this module
+
+    return _BASE_USER_NAMES + home_environment_names()
 WINDOWS_INSTALLATION_NAMES = (
     "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)",
     "CommonProgramFiles", "CommonProgramW6432", "CommonProgramFiles(x86)",
@@ -120,7 +127,7 @@ class EnvironmentPolicy:
             "missing": [name for name in self.allow if normalize_name(name) not in present],
             "denied_allow": [name for name in self.allow if normalize_name(name) in denied],
             "effective_name_count": len(effective),
-            "base_names": [name for name in (*USER_ENVIRONMENT_NAMES, *WINDOWS_INSTALLATION_NAMES)
+            "base_names": [name for name in (*user_environment_names(), *WINDOWS_INSTALLATION_NAMES)
                            if normalize_name(name) in {normalize_name(n) for n in effective}],
             "managed_names": sorted(MANAGED_NAMES),
             "path_source": "registered_tools_and_parent" if self.mode == "inherit" else "registered_tools",
@@ -135,7 +142,7 @@ def base_environment(
     """Copy existing location hints only; never infer paths or import secrets."""
     source = os.environ if source is None else source
     windows = os.name == "nt" if windows is None else windows
-    names = USER_ENVIRONMENT_NAMES + (
+    names = user_environment_names() + (
         WINDOWS_INSTALLATION_NAMES if windows and installation else ()
     )
     lookup = {name.casefold(): value for name, value in source.items()} if windows else source

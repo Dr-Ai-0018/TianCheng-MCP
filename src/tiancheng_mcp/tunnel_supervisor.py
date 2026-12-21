@@ -20,12 +20,14 @@ from pathlib import Path
 from typing import IO, Callable, Iterable
 
 from .proxy import ProxySettings
-from .service import _WindowsKillJob
+from .process_manager import WindowsKillJob
+from .console_close import on_console_close
 from .execution_supervisor import SupervisorObserver, open_supervisor_observer
 
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 _CREATE_NEW_PROCESS_GROUP = 0x00000200 if os.name == "nt" else 0
+CHILD_GRACE_SECONDS = 2.0  # time for the MCP server to close its record before the hard kill
 _PROFILE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _DURATION_PATTERN = re.compile(r"^(?P<amount>[1-9][0-9]*)(?P<unit>s|m|h)$")
 _FAILURE_MARKERS = (
@@ -392,7 +394,7 @@ class TunnelSupervisor:
         self.recover_event = threading.Event()
         self.failure_reason: str | None = None
         self.process: subprocess.Popen[str] | None = None
-        self.kill_job: _WindowsKillJob | None = None
+        self.kill_job: WindowsKillJob | None = None
         self.generation = 0
         self.started_at: float | None = None
         self.failure_window = FailureWindow(
@@ -409,6 +411,7 @@ class TunnelSupervisor:
         self.last_recovery_reason: str | None = None
         self.backoff_until: str | None = None
         self.observation = observation
+        self.finished_event = threading.Event()
 
     def _observe(self, method: str, *args):
         if self.observation is not None:
@@ -519,7 +522,7 @@ class TunnelSupervisor:
             start_new_session=os.name != "nt",
         )
         self._observe('child_started', self.generation, self.process.pid)
-        self.kill_job = _WindowsKillJob(self.process)  # type: ignore[arg-type]
+        self.kill_job = WindowsKillJob(self.process)  # type: ignore[arg-type]
         if os.name == "nt" and not self.kill_job.active:
             _terminate_process_tree(self.process)
             self._observe('child_finished', self.generation, self.process.poll())
@@ -580,7 +583,9 @@ class TunnelSupervisor:
         if process is not None:
             if process.poll() is None:
                 self._observe('child_stop_requested', self.generation)
+                process.terminate()  # Tunnel only: the MCP server behind it sees its input end and closes its record
             if kill_job is not None and kill_job.active:
+                kill_job.wait_empty(CHILD_GRACE_SECONDS)
                 kill_job.terminate()
             _terminate_process_tree(process)
             self._observe('child_finished', self.generation, process.poll())
@@ -589,6 +594,14 @@ class TunnelSupervisor:
 
     def request_stop(self, *_: object) -> None:
         self.stop_event.set()
+
+    def window_closed(self, budget: float) -> None:
+        """Windows ends this process soon after the window closes, maybe mid-respawn: if the normal
+        shutdown has not finished in half the time, the run's end is recorded from here."""
+        self.stop_reason = 'window_closed'; self.stop_event.set()
+        if not self.finished_event.wait(budget / 2):
+            self._observe('finished', 'window_closed')
+            self._observe('close', budget / 2)
 
     def _stop_requested(self) -> bool:
         if self.stop_event.is_set():
@@ -647,11 +660,12 @@ class TunnelSupervisor:
         terminal = 'failed'
         try:
             result = self._run()
-            terminal = 'stopped' if result == 0 else 'failed'
+            terminal = getattr(self, 'stop_reason', 'stopped') if result == 0 else 'failed'
             return result
         finally:
             self._observe('finished', terminal)
             self._observe('close')
+            self.finished_event.set()
 
     def _run(self) -> int:
         signal.signal(signal.SIGINT, self.request_stop)
@@ -759,17 +773,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         if _PROFILE_PATTERN.fullmatch(args.profile) is None:
             raise ValueError("invalid profile name")
         if args.check:
-            print(
-                json.dumps(
-                    {
-                        "valid": True,
-                        "profile": args.profile,
-                        "supervisor_enabled": config.settings.enabled,
-                        "mcp_connection_max_ttl": config.settings.connection_max_ttl,
-                    },
-                    separators=(",", ":"),
-                )
-            )
+            print(json.dumps({"valid": True, "profile": args.profile, "supervisor_enabled": config.settings.enabled,
+                              "mcp_connection_max_ttl": config.settings.connection_max_ttl}, separators=(",", ":")))
             return 0
         if not config.settings.enabled:
             raise ValueError("supervisor is disabled in launcher config")
@@ -779,26 +784,15 @@ def main(argv: Iterable[str] | None = None) -> int:
         state_path = state_dir / f"tunnel-supervisor-{args.profile}.json"
         lock_path = state_dir / f"tunnel-supervisor-{args.profile}.lock"
         stop_path = state_dir / f"tunnel-supervisor-{args.profile}.stop"
-        try:
-            stop_path.unlink()
-        except FileNotFoundError:
-            pass
-        recovery_log_path = (
-            args.defaults.resolve().parent.parent
-            / "logs"
-            / f"tunnel-supervisor-{args.profile}.jsonl"
-        )
+        stop_path.unlink(missing_ok=True)
+        recovery_log_path = args.defaults.resolve().parent.parent / "logs" / f"tunnel-supervisor-{args.profile}.jsonl"
         with ProfileLock(lock_path):
             observation = open_supervisor_observer(
                 args.defaults.resolve(), args.local_config.resolve(), args.profile)
-            return TunnelSupervisor(
-                config=config,
-                profile=args.profile,
-                state_path=state_path,
-                stop_path=stop_path,
-                recovery_log_path=recovery_log_path,
-                observation=observation,
-            ).run()
+            supervisor = TunnelSupervisor(config=config, profile=args.profile, state_path=state_path, stop_path=stop_path,
+                                          recovery_log_path=recovery_log_path, observation=observation)
+            on_console_close(supervisor.window_closed)
+            return supervisor.run()
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"Tunnel supervisor error: {exc}", file=sys.stderr)
         return 2

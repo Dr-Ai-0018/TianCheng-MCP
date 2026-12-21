@@ -31,6 +31,20 @@ def event_lines(event: dict) -> list[str]:
 
 def report_lines(action: str, report: dict) -> list[str]:
     lines = []
+    if action == 'recent' and report.get('source') == 'request_index':
+        lines.append(f"最近的工具调用 · 所有启动合计 {report.get('total', 0)} 条，新的在前")
+        for call in report.get('calls', []):
+            took = f"{call['duration_ms'] / 1000:.1f}s" if isinstance(call.get('duration_ms'), int) else '-'
+            reason = f"（{call['state_reason']}）" if call.get('state_reason') else ''
+            lines.append(f"{call.get('created_at', '?')}  {call.get('tool') or '?'}  {call.get('state', '?')}{reason}  {took}")
+            lines.append(f"  操作 {call.get('operation_id') or '-'} · 调用 {call.get('invocation_id', '?')}")
+        if not report.get('calls'):
+            lines.append('没有符合条件的工具调用。')
+        if report.get('scan_incomplete'):
+            lines.append('索引还没追上最新记录，稍后再查一次会更全。')
+        if report.get('records_incomplete'):
+            lines.append('部分记录有读取问题或没正常收尾，个别调用的结果可能未知。')
+        return [terminal_text(part) for line in lines for part in line.splitlines()]
     if action == 'recent':
         lines.append('执行记录 · 仅在本页扫描范围内排序；翻页不代表全局最新排序。')
         for event in report.get('operations', []):

@@ -11,8 +11,10 @@ import re
 from types import MappingProxyType
 from typing import Mapping
 
+from .providers import exec_builtin_commands
+
 MAX_POLICY_BYTES = 1024 * 1024
-BUILTINS = frozenset({"python", "pytest", "py", "uv", "git", "gh", "node", "rg", "npm", "npx", "codex", "pwsh", "powershell", "cmd", "bash", "sh"})
+BUILTINS = frozenset({"python", "pytest", "py", "uv", "git", "gh", "node", "rg", "npm", "npx", "pwsh", "powershell", "cmd", "bash", "sh"}) | exec_builtin_commands()
 
 
 class CommandPolicyError(ValueError):
@@ -309,9 +311,12 @@ class CommandPolicy:
                 result[name] = list(prefix)
         return result
 
+    def is_disabled(self, name: str) -> bool:
+        """Disable matches the entry's filename, so an absolute path cannot bypass it."""
+        return Path(name).name.casefold().removesuffix(".exe") in self.disabled
+
     def check_entry(self, name: str) -> None:
-        alias = Path(name).name.casefold().removesuffix(".exe")
-        if alias in self.disabled:
+        if self.is_disabled(name):
             raise execution_denied(
                 "COMMAND_DISABLED",
                 "Command is not allowlisted by the selected command policy",

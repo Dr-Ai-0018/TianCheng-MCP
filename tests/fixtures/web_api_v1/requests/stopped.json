@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_ea4b73271449b839fa5bd01ce6c4ba67",
+  "server_revision": "srv_1ec83f35033d687e81af2f85d5557db4",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "items": [
+      {
+        "request_id": "req_job_08243666f926aa4e5b884b8ef1fc3b93",
+        "kind": "job",
+        "session_id": null,
+        "run_id": null,
+        "job_id": "job_08243666f926aa4e5b884b8ef1fc3b93",
+        "process_id": null,
+        "invocation_id": "5a39f9a9c7598d32872c704ba30a672f",
+        "grant_request_id": null,
+        "tool": "image_read",
+        "title": "读取截图 screen.png",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": null,
+        "state": "completed",
+        "state_reason": null,
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-25T21:10:02.000Z",
+        "updated_at": "2026-10-25T21:10:04.000Z",
+        "finished_at": "2026-10-25T21:10:04.000Z",
+        "duration_ms": 2300,
+        "result_availability": "expired",
+        "generation": "gen_9becf537d7d5f51d75a3baff044b7b38",
+        "needs_approval": false
+      },
+      {
+        "request_id": "req_run_dd191696e15e2ee293410d02454c5f94",
+        "kind": "agent_run",
+        "session_id": "sess_ec18eac8d758b1eba52d3c10d39adc6d",
+        "run_id": "run_dd191696e15e2ee293410d02454c5f94",
+        "job_id": null,
+        "process_id": null,
+        "invocation_id": "4c1dc1f491eb4e4e3e5e34a36df4fd84",
+        "grant_request_id": null,
+        "tool": "agent_run",
+        "title": "让 Claude 整理变更日志",
+        "origin": "mcp",
+        "caller_label": "ChatGPT（经 Tunnel）",
+        "agent_label": "Claude",
+        "state": "outcome_unknown",
+        "state_reason": "server_restart",
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "created_at": "2026-10-25T23:40:01.000Z",
+        "updated_at": "2026-10-26T00:28:30.000Z",
+        "finished_at": null,
+        "duration_ms": null,
+        "result_availability": "unavailable",
+        "generation": "gen_9becf537d7d5f51d75a3baff044b7b38",
+        "needs_approval": false
+      }
+    ],
+    "next_cursor": null,
+    "snapshot_time": "2026-10-26T00:28:30.000Z",
+    "total_estimate": 2
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

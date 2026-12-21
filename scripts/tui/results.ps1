@@ -1,4 +1,4 @@
-# Result pages consume already captured text: navigation never performs probes.
+# Result pages accept captured text or poll an already requested status read.
 function Get-TuiConsoleState {
     return @{ Foreground=[Console]::ForegroundColor; Background=[Console]::BackgroundColor; Cursor=[Console]::CursorVisible }
 }
@@ -11,9 +11,10 @@ function Restore-TuiConsoleState {
     try { [Console]::BackgroundColor=$State.Background } catch { }
     try {
         $top=[Console]::WindowTop; $width=[Math]::Max(0,[Console]::WindowWidth-1)
-        for ($i=0; $i -lt [Console]::WindowHeight-1; $i++) {
-            [Console]::SetCursorPosition(0,$top+$i); [Console]::Write(' ' * $width)
-        }
+        $height=[Math]::Max(1,[Console]::WindowHeight-1)
+        $blank=' ' * $width
+        [Console]::SetCursorPosition(0,$top)
+        [Console]::Write((($blank + [Environment]::NewLine) * ($height-1)) + $blank)
         [Console]::SetCursorPosition(0,$top)
     } catch { }
     try { [Console]::CursorVisible=$State.Cursor } catch { }
@@ -85,7 +86,7 @@ function Get-TuiResultFrame {
 }
 
 function Show-TuiResult {
-    param([string]$Title, [string[]]$Lines)
+    param([string]$Title, [string[]]$Lines, [scriptblock]$StatusReader, [hashtable]$StatusContext)
     $noPauseValue=Get-Variable NoPause -ValueOnly -ErrorAction SilentlyContinue
     $rich= -not $noPauseValue -and (Test-TuiConsole) -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected
     if ($rich) {
@@ -95,6 +96,14 @@ function Show-TuiResult {
             while ($true) {
                 $width=[Math]::Min(112,[Console]::WindowWidth-1); $height=[Console]::WindowHeight-1; $top=[Console]::WindowTop
                 if ($width -lt 59 -or $height -lt 19) { break }
+                if ($StatusReader -and $signature) {
+                    $updated=@(& $StatusReader $StatusContext $false)
+                    if (($updated -join "`n") -cne ($Lines -join "`n")) {
+                        $Lines=$updated
+                        $wrapWidth=0
+                        $dirty=$true
+                    }
+                }
                 if ($width -ne $wrapWidth) { $rows=@(Split-TuiResultLines $Lines $width); $wrapWidth=$width }
                 $offset=[Math]::Min($offset,[Math]::Max(0,$rows.Count-($height-4)))
                 $size="$width/$height/$top"
@@ -103,7 +112,7 @@ function Show-TuiResult {
                     Write-TuiFrame $frame $width $top $state.Foreground $state.Background
                     $signature=$size; $dirty=$false
                 }
-                if (-not [Console]::KeyAvailable) { [Threading.Thread]::Sleep(60); continue }
+                if (-not [Console]::KeyAvailable) { [Threading.Thread]::Sleep(30); continue }
                 $key=[Console]::ReadKey($true)
                 $next=Resolve-TuiResultKey ([string]$key.Key) $offset $rows.Count ($height-4)
                 if ($next.Done) { return }
@@ -114,6 +123,7 @@ function Show-TuiResult {
           catch [System.ArgumentOutOfRangeException] { }
         finally { Restore-TuiConsoleState $state }
     }
+    if ($StatusReader) { $Lines=@(& $StatusReader $StatusContext $true) }
     Write-Host "`n$Title" -ForegroundColor Cyan
     foreach ($line in @(Split-TuiResultLines $Lines 4096)) { Write-Host $line }
     Pause-Tc

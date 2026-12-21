@@ -16,12 +16,15 @@ logs/*.jsonl
 /config/agent-profiles.json
 /config/access-policy.json
 /config/agent-sources.json
+/config/remote-bridge.json
 /config/access-policy.json.bak
 /config/agent-sources.json.bak
 /state/agent-catalog.sqlite*
 /state/execution-records/
 /state/execution-records-local/
 /state/execution-local-admin/
+/state/runtime-state/
+.runtime-config-history/
 /state/tunnel-supervisor-*.json
 /state/tunnel-supervisor-*.lock
 /state/tunnel-supervisor-*.stop
@@ -29,3 +32,7 @@ dist/
 build/
 /docs/
 /reference/
+/config/launcher.local.json.*.bak
+/state/
+/output/
+/.claude/

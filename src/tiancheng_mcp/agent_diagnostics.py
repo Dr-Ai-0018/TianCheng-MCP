@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 from typing import Any, Mapping
 
 
-def _file_identity(path: Path) -> dict[str, Any]:
+def file_identity(path: Path) -> dict[str, Any]:
     result: dict[str, Any] = {"path": str(path), "sha256": None}
     try:
         if path.stat().st_size > 256 * 1024 * 1024:
@@ -26,46 +25,22 @@ def launch_metadata(
     environment: Mapping[str, str],
     *,
     cwd: Path,
-    command_key: str,
+    rules: Any,
     profile_home: str | None,
 ) -> dict[str, Any]:
     """Describe the registered launcher and the exact environment sent to Popen.
 
-    The npm launcher may select another native binary. Its package version is
-    labelled accordingly; no arbitrary provider is run with --version here.
+    ``rules`` are the launched provider's profile rules, which add its own home
+    and launcher fields; no arbitrary provider is run with --version here.
     Metadata failures must not prevent an otherwise valid process from starting.
     """
     result: dict[str, Any] = {
         "cwd": str(cwd),
-        "executable": _file_identity(Path(prefix[0])),
+        "executable": file_identity(Path(prefix[0])),
         "runtime_version": None,
         "runtime_version_source": "not_observed",
     }
-    if command_key != "codex":
-        return result
-    raw_home = environment.get("CODEX_HOME")
-    if raw_home:
-        home = Path(raw_home)
-        result["home"] = str(home if home.is_absolute() else cwd / home)
-        result["home_source"] = "profile" if profile_home is not None else "parent_environment"
-    else:
-        user_home = environment.get("USERPROFILE") or environment.get("HOME")
-        result["home"] = str(Path(user_home) / ".codex") if user_home else None
-        result["home_source"] = "user_default_candidate" if user_home else "unknown"
-    # Only the known npm entry point is treated as a launcher, never arbitrary
-    # prefix arguments (which may include output paths or sensitive values).
-    if len(prefix) > 1 and Path(prefix[1]).name == "codex.js":
-        launcher = Path(prefix[1])
-        result["launcher"] = _file_identity(launcher)
-        manifest = launcher.parent.parent / "package.json"
-        try:
-            if manifest.stat().st_size <= 64 * 1024:
-                package = json.loads(manifest.read_text(encoding="utf-8"))
-                version = package.get("version") if isinstance(package, dict) else None
-                if package.get("name") == "@openai/codex" and isinstance(version, str):
-                    result["launcher_package_version"] = version[:128]
-        except (OSError, ValueError, AttributeError):
-            pass
+    result.update(rules.launch_details(prefix, environment, cwd=cwd, profile_home=profile_home))
     return result
 
 

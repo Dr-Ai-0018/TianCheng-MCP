@@ -13,10 +13,11 @@ import time
 import pytest
 
 from tiancheng_mcp.execution_config import CaptureSettings
-from tiancheng_mcp.execution_events import EventSink, safe_argv
+from tiancheng_mcp.execution_events import EventSink
 from tiancheng_mcp.execution_paths import private_directory, producer_live
 from tiancheng_mcp.execution_query import ExecutionQuery
 from tiancheng_mcp.execution_store import ExecutionStore, StoreLimits
+from record_paths import producer_dir, producer_dirs
 
 
 def complete(sink, context, code=7):
@@ -32,10 +33,16 @@ def wait_written(store, count):
     assert store.health()['written_seq']>=count,store.health()
 
 
-@pytest.mark.parametrize('document',[{'mode':'invalid'},{'summaryMaxMiB':True},{'detailRetentionDays':31},
-    {'storageRoot':'relative'},{'unknown':1},{'summaryRetentionDays':1}])
+@pytest.mark.parametrize('document',[{'mode':'invalid'},{'summaryMaxMiB':True},
+    {'storageRoot':'relative'},{'unknown':1}])
 def test_invalid_capture_configuration(document):
     with pytest.raises((ValueError,TypeError)): CaptureSettings.parse(document)
+
+
+def test_retired_per_day_retention_keys_are_accepted_and_ignored():
+    # Records are kept since the run layout; configs written before still load.
+    settings=CaptureSettings.parse({'summaryRetentionDays':1,'detailRetentionDays':31,'summaryMaxMiB':64})
+    assert settings==CaptureSettings(summary_max_mib=64) and 'summaryRetentionDays' not in settings.document()
 
 
 def test_policy_document_round_trip_and_private_root(tmp_path):
@@ -189,7 +196,7 @@ def test_queue_pressure_and_stalled_close_are_visible(tmp_path,monkeypatch):
     gate.set(); assert store.close()=='drained',store.health()
 
 
-def test_rotation_retention_and_evicted_cursor(tmp_path):
+def test_rotation_stays_within_the_per_process_cap_and_counts_what_it_drops(tmp_path):
     root=tmp_path/'records'; limits=StoreLimits(segment_bytes=1400,summary_bytes=6000,sync_seconds=0.02)
     store=ExecutionStore(root,limits=limits); sink=EventSink(store)
     first=sink.begin_invocation('run_command'); complete(sink,first)
@@ -198,12 +205,59 @@ def test_rotation_retention_and_evicted_cursor(tmp_path):
     cursor=page['next_cursor']; assert cursor
     for i in range(24):
         c=sink.begin_invocation('run_command'); complete(sink,c,i)
-        wait_written(store,store.health()['observed_seq'])
     assert store.close()=='drained',store.health()
+    assert len(list(store.directory.glob('summary-*.jsonl')))>1  # it rotated
     assert sum(p.stat().st_size for p in store.directory.glob('summary-*.jsonl'))<=6000
+    assert store.health()['dropped_summary']>0  # writers never evict: past the cap they drop and say so
     resumed=query.page(cursor=cursor)
-    assert resumed['cursor_gap']
-    assert query.status()['retention_generation']>0
+    assert not resumed['cursor_gap'] and resumed['items']
+
+
+def test_existing_broad_root_is_refused_even_when_runs_is_private(tmp_path):
+    root=tmp_path/'records'; private_directory(root/'runs')
+    import tiancheng_mcp.execution_store as module
+    real=module.private_directory; seen=[]
+    def guarded(path,root_=None):
+        seen.append(Path(path))
+        if Path(path)==root: raise PermissionError('broad root')
+        return real(path,root_)
+    module.private_directory=guarded
+    try: store=ExecutionStore(root)
+    finally: module.private_directory=real
+    assert root in seen and not store.health()['storage_available']
+    assert store.health()['write_failure_count']>0
+
+
+def test_rotation_rechecks_the_producer_folder_chain(tmp_path,monkeypatch):
+    limits=StoreLimits(segment_bytes=1400,sync_seconds=0.02)
+    store=ExecutionStore(tmp_path/'records',limits=limits); sink=EventSink(store)
+    wait_written(store,1)
+    import tiancheng_mcp.execution_store as module
+    real=module.validate_private; calls=[]
+    def spy(path,*,directory=False,trusted=None):
+        calls.append((Path(path),directory,trusted)); return real(path,directory=directory,trusted=trusted)
+    monkeypatch.setattr(module,'validate_private',spy)
+    for i in range(6):
+        c=sink.begin_invocation('run_command'); complete(sink,c,i)
+    assert store.close()=='drained',store.health()
+    assert len(list(store.directory.glob('summary-*.jsonl')))>1
+    assert (store.directory,True,None) in calls
+
+
+def test_full_summary_budget_counts_losses_without_looping(tmp_path):
+    limits=StoreLimits(summary_bytes=3000,sync_seconds=0.02,manifest_refresh_seconds=0.05)
+    store=ExecutionStore(tmp_path/'records',limits=limits); sink=EventSink(store)
+    for i in range(12):
+        c=sink.begin_invocation('run_command'); complete(sink,c,i)
+    deadline=time.monotonic()+3
+    while store.health()['queue_depth'] and time.monotonic()<deadline: time.sleep(0.01)
+    time.sleep(0.3); before=store.health()
+    time.sleep(0.5); after=store.health()
+    assert before['dropped_summary']>0
+    assert after['observed_seq']==before['observed_seq'],(before,after)  # no self-feeding loss events
+    manifest=json.loads((store.directory/'manifest.json').read_bytes())
+    assert manifest['health']['dropped_summary']==after['dropped_summary']
+    store.close()
 
 
 def test_crash_tail_is_preserved_as_incomplete(tmp_path):
@@ -220,7 +274,7 @@ print(c.operation_id,flush=True); os._exit(0)
     assert result.returncode==0,result.stderr
     operation=result.stdout.strip(); query=ExecutionQuery(root)
     assert not query.show(operation)['record_complete']
-    path=next(root.glob('producers/*/summary-*.jsonl'))
+    path=next(root.glob('runs/*/*/summary-*.jsonl'))
     with path.open('ab') as stream: stream.write(b'{"incomplete":')
     report=query.show(operation)
     assert any(q['reason']=='tail_incomplete' for q in report['quality'])
@@ -248,12 +302,6 @@ def test_cursor_binding_budget_and_no_overwrite_export(tmp_path):
     before=output.read_bytes()
     with pytest.raises(FileExistsError): query.export(c.operation_id,output)
     assert output.read_bytes()==before
-
-
-def test_command_projection_hides_arbitrary_code_and_arguments():
-    argv=safe_argv(['python','-c','password=supersecret','--api-key','sk-realish123','private-file.txt'])
-    assert 'supersecret' not in repr(argv) and 'sk-realish123' not in repr(argv)
-    assert 'private-file.txt' not in repr(argv)
 
 
 def test_secret_and_private_key_split_across_output_chunks(tmp_path):
@@ -300,7 +348,7 @@ def test_local_query_cli_does_not_create_a_service(tmp_path,capsys):
     main(['--project-root',str(tmp_path),'--storage-root',str(root),'show',c.operation_id,'--json'])
     value=json.loads(capsys.readouterr().out)
     assert value['operation_outcome']=='failed'
-    assert len(list((root/'producers').iterdir()))==1
+    assert len(list(producer_dirs(root)))==1
 
 
 def test_local_config_capture_merge_is_validated(tmp_path):

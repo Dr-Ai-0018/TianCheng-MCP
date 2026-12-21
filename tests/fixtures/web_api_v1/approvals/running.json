@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_0f51dc7050379ca7bffea734b796a21d",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "items": [
+      {
+        "approval_id": null,
+        "grant_request_id": "711430f6164e93803d93428bc1fab80f",
+        "request_id": "req_grant_711430f6164e93803d93428bc1fab80f",
+        "session_id": null,
+        "run_id": null,
+        "approval_kind": "external_access",
+        "state": "pending",
+        "summary": "只读访问 D:\\Shared\\specs（理由来自调用方：需要参考接口规格文档）",
+        "created_at": "2026-10-26T00:20:05.000Z",
+        "expires_at": "2026-10-26T00:30:05.000Z",
+        "resolved_at": null,
+        "decision_options": [
+          "accept",
+          "decline"
+        ],
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "approval_id": "approval_f55ff16f66f43360266b95db6f8fec01",
+        "grant_request_id": null,
+        "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+        "session_id": "sess_e8bc163c82eee18733288c7d4ac636db",
+        "run_id": "run_82f3e9c695dc6b8d1b11818d5701919e",
+        "approval_kind": "agent_command",
+        "state": "approved",
+        "summary": "Codex 请求运行 uv run pytest -q",
+        "created_at": "2026-10-26T00:28:20.000Z",
+        "expires_at": null,
+        "resolved_at": "2026-10-26T00:28:26.000Z",
+        "decision_options": [],
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      }
+    ],
+    "snapshot_time": "2026-10-26T00:28:30.000Z"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

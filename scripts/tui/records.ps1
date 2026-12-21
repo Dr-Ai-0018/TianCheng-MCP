@@ -73,3 +73,21 @@ function Show-RecordsMenu {
         } catch { Write-Host '执行记录操作失败；检查条件、权限及私有导出目录。运行任务未改变。' -ForegroundColor Red; Pause-Tc }
     }
 }
+
+# Startup reminder when execution records outgrow the warning threshold. Never blocks a start:
+# any failure, redirected input or an empty answer just continues without cleaning anything.
+function Confirm-RecordStorage {
+    param([hashtable]$Config)
+    try {
+        $usage=Invoke-RecordsAdmin -Config $Config -Arguments @('storage')
+        if (-not $usage.over -or $usage.auto_cleanup -or [Console]::IsInputRedirected) { return }
+        Write-Host "`n执行记录已占用 $($usage.total_mib) MiB，超过提醒阈值 $($usage.warn_total_mib) MiB（统计于 $($usage.measured_at)）。" -ForegroundColor Yellow
+        Write-Host '自动清理只删除最老的已结束运行（先改名，下一轮再删），旧版 producers 目录不会删除。'
+        if ((Read-Host '1=继续启动，不清理（默认）  2=开启自动清理后启动') -ne '2') { return }
+        $local=Read-JsonHashtable -Path $script:LocalConfigPath
+        $observability=if ($local.observability -is [hashtable]) { $local.observability } else { @{} }
+        $observability['autoCleanup']=$true
+        Save-LauncherOverrides -Changes @{ observability=$observability }
+        Write-Host '已开启自动清理（observability.autoCleanup=true），本次启动后约 1 分钟执行第一轮。' -ForegroundColor Green
+    } catch { Write-Host '执行记录占用检查未完成；继续启动，未清理任何记录。' -ForegroundColor DarkGray }
+}

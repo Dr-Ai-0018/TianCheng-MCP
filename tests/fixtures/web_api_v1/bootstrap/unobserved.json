@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_bff74180af089eba8914154380b8cf96",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "api_base": "/api/v1",
+    "ui": {
+      "version": "0.22.0.dev0",
+      "sse_supported": true
+    },
+    "ui_session": {
+      "mode": "same_origin_cookie",
+      "established": true,
+      "expires_at": "2026-10-26T08:28:30.000Z",
+      "write_headers": [
+        "X-TianCheng-UI-Nonce",
+        "Idempotency-Key"
+      ],
+      "nonce_delivery": "html_meta",
+      "handshake_route": "/api/v1/session",
+      "idle_timeout_ms": 1800000
+    },
+    "instance": {
+      "instance_id": "inst_5e8c03a94c7835b87dd82c69",
+      "platform": "windows",
+      "workspace": {
+        "label": "demo-app",
+        "path": "D:\\Projects\\demo-app",
+        "sensitivity": "local_identity"
+      },
+      "setup_completed": true
+    },
+    "runtime": {
+      "service": {
+        "state": "running",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "tunnel": {
+        "state": "verified",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "mcp_roundtrip": {
+        "state": "unverified",
+        "reason_code": "roundtrip_probe_unavailable",
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "active_config": {
+        "state": "runtime_unknown",
+        "reason_code": "active_snapshot_unavailable",
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      },
+      "generation": "gen_572b916b47c8738c67517ae9b343ccdf"
+    },
+    "server_revision": "srv_067576cc7b5754015291737e36885203",
+    "config_revision": "cfg_e3eb5b677deb310642b9638708ef180a",
+    "capabilities": {
+      "settings": {
+        "catalog": true,
+        "prepare": false,
+        "commit": false,
+        "reason": "read_only_phase"
+      },
+      "presets": {
+        "catalog": true,
+        "prepare": false,
+        "commit": false,
+        "reason": "read_only_phase"
+      },
+      "connection": {
+        "catalog": true,
+        "prepare": false,
+        "commit": false,
+        "reason": "read_only_phase"
+      },
+      "secrets": {
+        "write": false,
+        "replace": false,
+        "read": false,
+        "reason": "read_only_phase"
+      },
+      "runtime": {
+        "read": true,
+        "actions": {
+          "start": false,
+          "stop": false,
+          "check": false
+        },
+        "reason": "read_only_phase"
+      },
+      "requests": {
+        "read": true,
+        "actions": {
+          "cancel": false
+        },
+        "reason": "read_only_phase"
+      },
+      "approvals": {
+        "read": true,
+        "actions": {
+          "respond": false
+        },
+        "reason": "read_only_phase"
+      },
+      "diagnostics": {
+        "read": true,
+        "actions": {
+          "export": false
+        },
+        "reason": "read_only_phase"
+      },
+      "events": {
+        "status": "available",
+        "reason": null
+      },
+      "runtime_history": {
+        "status": "available",
+        "reason": null
+      },
+      "execution_history": {
+        "status": "available",
+        "reason": null
+      },
+      "agent_sessions": {
+        "status": "available",
+        "reason": null
+      },
+      "media": {
+        "images": {
+          "status": "available",
+          "reason": null
+        },
+        "attachment_imports": {
+          "status": "unavailable",
+          "reason": "not_configured"
+        },
+        "file_exports": {
+          "status": "experimental",
+          "reason": null
+        }
+      },
+      "dashboard": {
+        "read": true,
+        "actions": {},
+        "reason": null
+      },
+      "environment": {
+        "read": true,
+        "actions": {},
+        "reason": null
+      }
+    },
+    "platform_capabilities": {
+      "platform": "windows",
+      "path_semantics": "windows_drive",
+      "case_sensitive_paths": false,
+      "permission_model": "windows_acl",
+      "link_policy": "reject_symlink_and_junction",
+      "process_tree": "job_object",
+      "posix_signals": false,
+      "host_shell": "not_isolated",
+      "os_sandbox": false,
+      "media_compute": "unknown",
+      "native_acceptance": "not_verified",
+      "native_acceptance_note": "网页控制面尚未完成 Windows 干净环境验收。"
+    },
+    "retry_after_ms": null
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    },
+    {
+      "code": "RUNTIME_UNKNOWN_ACTIVE",
+      "message": "控制面读不到服务当前的生效值；下次启动值仍可查询。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

@@ -3,10 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from .environment_admin import read_local, MAX_CONFIG_BYTES
-from .command_policy import trusted_path
+from .environment_admin import read_local, update_local_transaction
 from .media_config import MediaSettings
-from .policy import _atomic_write_bytes
 from .runtime_config import launcher_config
 
 
@@ -24,36 +22,33 @@ def edit(project_root: Path, local: Path, action: str, value: str, hosts: list[s
          proxy_url: str | None = None) -> dict:
     config = launcher_config(project_root, local)
     workspace = Path(config['workspace']) if config.get('workspace') else None
-    current = read_local(local, workspace)
-    document = MediaSettings.parse(config['media']).document()
-    if action in ('images', 'exports'):
-        if value not in ('on', 'off'): raise ValueError('Media switch must be on/off')
-        document[action] = value == 'on'
-    elif action == 'image-limits':
-        patch = json.loads(value)
-        if not isinstance(patch, dict):
-            raise ValueError('Image budget patch must be an object')
-        limits = document['image_limits']
-        for key, item in patch.items():
-            if key in ('defaults', 'maximum') and isinstance(item, dict):
-                limits[key] = {**limits[key], **item}
-            else:
-                limits[key] = item
-    elif action == 'attachments':
-        document['attachments'] = {'mode': value, 'hosts': hosts if hosts is not None else document['attachments']['hosts']}
-        saved_proxy = proxy_url if proxy_url is not None else config['media']['attachments'].get('proxy_url')
-        if saved_proxy is not None:
-            document['attachments']['proxy_url'] = saved_proxy
-    else:
-        raise ValueError('Unknown media configuration action')
-    current['media'] = MediaSettings.parse(document).document()
-    payload = (json.dumps(current, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
-    if len(payload) > MAX_CONFIG_BYTES: raise ValueError('Launcher config exceeds byte limit')
-    local.parent.mkdir(parents=True, exist_ok=True)
-    if local.exists():
-        backup = trusted_path(Path(str(local) + '.media.bak'), workspace, 'Launcher backup')
-        _atomic_write_bytes(backup, local.read_bytes())
-    _atomic_write_bytes(local, payload)
+    def transform(current: dict) -> dict:
+        merged = launcher_config(project_root, local)
+        document = MediaSettings.parse(merged['media']).document()
+        if action in ('images', 'exports'):
+            if value not in ('on', 'off'): raise ValueError('Media switch must be on/off')
+            document[action] = value == 'on'
+        elif action == 'image-limits':
+            patch = json.loads(value)
+            if not isinstance(patch, dict):
+                raise ValueError('Image budget patch must be an object')
+            limits = document['image_limits']
+            for key, item in patch.items():
+                if key in ('defaults', 'maximum') and isinstance(item, dict):
+                    limits[key] = {**limits[key], **item}
+                else:
+                    limits[key] = item
+        elif action == 'attachments':
+            document['attachments'] = {'mode': value, 'hosts': hosts if hosts is not None else document['attachments']['hosts']}
+            saved_proxy = proxy_url if proxy_url is not None else merged['media']['attachments'].get('proxy_url')
+            if saved_proxy is not None:
+                document['attachments']['proxy_url'] = saved_proxy
+        else:
+            raise ValueError('Unknown media configuration action')
+        current['media'] = MediaSettings.parse(document).document()
+        return current
+
+    update_local_transaction(local, workspace, transform, backup_suffix='.media.bak', action='media')
     return explain(project_root, local)
 
 

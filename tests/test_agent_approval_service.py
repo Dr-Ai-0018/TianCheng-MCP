@@ -61,7 +61,7 @@ def test_service_roundtrip_resume_and_binding(tmp_path, decision):
     service._agent_only_commands.pop('codex',None)
     service.agent_profiles = AgentProfileRegistry(['codex'])
     try:
-        s = service.agent_session_create(codex_defaults={'manual_approval':True})
+        s = service.agent_session_create(options={'manual_approval':True})
         sid = s['session_id']
         for _ in range(2):  # New thread and native resume.
             r = service.agent_run_start(sid,'fixture',max_runtime_seconds=20);rid=r['run_id']

@@ -3,11 +3,17 @@ param(
     [ValidateSet(
         'menu', 'start', 'start-new', 'doctor', 'profiles', 'configure-profile',
         'select-profile', 'edit-profile', 'key', 'key-status', 'status',
-        'set-mode', 'stop', 'restart', 'open-ui', 'settings', 'proxy', 'info', 'install-alias', 'policy', 'agents', 'commands', 'environment', 'media', 'records'
+        'set-mode', 'stop', 'restart', 'open-ui', 'settings', 'proxy', 'info', 'install-alias', 'policy', 'agents', 'commands', 'environment', 'media', 'records', 'persistence'
     )]
+    [Parameter(Position = 0)]
     [string]$Action = 'menu',
     [string]$Profile,
     [string]$ConfigPath,
+    [Parameter(Position = 1)]
+    [ValidateSet('list', 'find', 'explain', 'diff', 'validate')]
+    [string]$SettingsCommand,
+    [Parameter(Position = 2)]
+    [string]$SettingId,
     [ValidateSet('safe', 'dev')]
     [string]$Mode,
     [switch]$Json,
@@ -15,7 +21,9 @@ param(
     [switch]$AllowExecProfile,
     [switch]$Force,
     [switch]$NoUserEnvironment,
-    [switch]$NoPause
+    [switch]$NoPause,
+    [Parameter(DontShow)]
+    [switch]$MenuStatusProbe
 )
 
 Set-StrictMode -Version Latest
@@ -26,10 +34,15 @@ $ErrorActionPreference = 'Stop'
 $script:ProjectRoot = $PSScriptRoot
 . (Join-Path $script:ProjectRoot 'scripts\menu-help.ps1')
 . (Join-Path $script:ProjectRoot 'scripts\tui\console.ps1')
+. (Join-Path $script:ProjectRoot 'scripts\tui\main-status.ps1')
+. (Join-Path $script:ProjectRoot 'scripts\tui\agent-status.ps1')
+. (Join-Path $script:ProjectRoot 'scripts\tui\process-matching.ps1')
 . (Join-Path $script:ProjectRoot 'scripts\tui\environment.ps1')
+. (Join-Path $script:ProjectRoot 'scripts\tui\agent-profiles.ps1')
 . (Join-Path $script:ProjectRoot 'scripts\tui\media.ps1')
 . (Join-Path $script:ProjectRoot 'scripts\tui\records.ps1')
-$script:WorkspaceCache = ''
+. (Join-Path $script:ProjectRoot 'scripts\tui\persistence.ps1')
+. (Join-Path $script:ProjectRoot 'scripts\tui\bridge.ps1')
 $script:ProxyProbeResult = $null
 $script:DefaultsPath = Join-Path $PSScriptRoot 'config\launcher.defaults.json'
 $script:LocalConfigPath = if ($ConfigPath) {
@@ -70,31 +83,140 @@ function Resolve-LauncherConfig {
 }
 
 function Get-Workspace {
-    if (-not [string]::IsNullOrWhiteSpace($script:WorkspaceCache)) {
-        return $script:WorkspaceCache
-    }
-    $config = Get-LauncherConfig
+    param([hashtable]$Config)
+    if ($null -eq $Config) { $Config=Get-LauncherConfig }
     $value = if ($config.ContainsKey('workspace')) { [string]$config.workspace } else { '' }
     if ($env:TIANCHENG_WORKSPACE) { $value = [string]$env:TIANCHENG_WORKSPACE }
     if ([string]::IsNullOrWhiteSpace($value)) {
         throw ("No workspace is configured. Set 'workspace' in " +
             "config\launcher.local.json or set TIANCHENG_WORKSPACE.")
     }
-    $script:WorkspaceCache = [System.IO.Path]::GetFullPath($value)
-    return $script:WorkspaceCache
+    return [System.IO.Path]::GetFullPath($value)
+}
+
+function Get-LauncherResolver {
+    $bootstrap = if ($env:TIANCHENG_PYTHON) { $env:TIANCHENG_PYTHON }
+    else { Join-Path $script:ProjectRoot '.venv\Scripts\python.exe' }
+    return @{ FilePath=$bootstrap; Arguments=@('-X','utf8',(Join-Path $script:ProjectRoot 'scripts\resolve_launcher.py'),'--local',$script:LocalConfigPath) }
 }
 
 function Get-LauncherConfig {
-    $bootstrap = if ($env:TIANCHENG_PYTHON) { $env:TIANCHENG_PYTHON }
-    else { Join-Path $script:ProjectRoot '.venv\Scripts\python.exe' }
+    $resolver=Get-LauncherResolver
+    $arguments=$resolver.Arguments
     $resolved = if ($script:TuiStatusProbe -or $Action -eq 'menu') {
-        Invoke-TuiProbeProcess -FilePath $bootstrap -Arguments @((Join-Path $script:ProjectRoot 'scripts\resolve_launcher.py'),'--local',$script:LocalConfigPath)
+        Invoke-TuiProbeProcess -FilePath $resolver.FilePath -Arguments $arguments
     } else {
-        & $bootstrap (Join-Path $script:ProjectRoot 'scripts\resolve_launcher.py') --local $script:LocalConfigPath
+        & $resolver.FilePath @arguments
     }
     if ($LASTEXITCODE -ne 0) { throw 'Launcher configuration could not be resolved' }
     $config = ($resolved -join "`n") | ConvertFrom-Json -AsHashtable
     return (Resolve-LauncherConfig -Config $config)
+}
+
+function Invoke-SettingsAdmin {
+    param([hashtable]$Config, [string]$Command, [string]$Argument)
+
+    $arguments = @('-m', 'tiancheng_mcp.settings_admin', '--project-root', $script:ProjectRoot,
+        '--local', $script:LocalConfigPath, $Command)
+    if ($Argument) { $arguments += $Argument }
+    $raw = if ($script:TuiStatusProbe -and $Command -in @('list', 'validate')) {
+        Invoke-TuiProbeProcess -FilePath ([string]$Config.python) -Arguments $arguments
+    } else { & ([string]$Config.python) @arguments 2>$null }
+    if ($LASTEXITCODE -ne 0) {
+        $failure = ($raw -join "`n") | ConvertFrom-Json -AsHashtable -ErrorAction SilentlyContinue
+        if ($failure -and $failure.ContainsKey('reason')) { throw [string]$failure.reason }
+        throw '统一设置目录读取失败；未修改任何配置。'
+    }
+    return (($raw -join "`n") | ConvertFrom-Json -AsHashtable)
+}
+
+function Show-SettingsCatalog {
+    param([hashtable]$Config, [string]$Command = 'list', [string]$Argument)
+
+    $report = Invoke-SettingsAdmin -Config $Config -Command $Command -Argument $Argument
+    if ($Json -or $Command -ne 'list') {
+        $report | ConvertTo-Json -Depth 16
+        return
+    }
+    Write-Host '统一设置目录（只读）' -ForegroundColor Cyan
+    Write-Host "实例运行值：$($report.runtime.status) · 设置项：$($report.status.descriptor_count)"
+    foreach ($group in $report.settings | Group-Object category_label) {
+        Write-Host "`n[$($group.Name)]" -ForegroundColor Yellow
+        foreach ($item in $group.Group) {
+            $value = if ($item.value -is [hashtable] -or $item.value -is [System.Collections.IDictionary]) { '<详情>' } else { [string]$item.value }
+            Write-Host ("  {0}  {1}  = {2}  [{3}]" -f $item.id, $item.label, $value, $item.apply_mode)
+        }
+    }
+    Write-Host "`n用 -SettingsCommand find -SettingId <关键词> 搜索；explain 查看来源、作用域和风险。" -ForegroundColor DarkGray
+}
+
+function Get-SettingsDisplayLines {
+    param([hashtable]$Report)
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("运行值：$($Report.runtime.status) · 设置项：$($Report.status.descriptor_count)")
+    foreach ($group in @($Report.settings | Group-Object category_label)) {
+        $lines.Add("[$($group.Name)]")
+        foreach ($item in $group.Group) {
+            $value = if ($item.value -is [hashtable] -or $item.value -is [System.Collections.IDictionary]) { '<详情>' } else { [string]$item.value }
+            $lines.Add(("{0}  {1} = {2} · {3} · 风险 {4}" -f $item.id, $item.label, $value, $item.apply_mode, $item.risk))
+        }
+    }
+    return @($lines)
+}
+
+function Show-SettingsCenter {
+    param([hashtable]$Config)
+
+    $textOnly = $false
+    while ($true) {
+        try { $report = Invoke-SettingsAdmin -Config $Config -Command 'list' }
+        catch { $report = @{ runtime = @{ status = 'runtime_unknown' }; status = @{ descriptor_count = 0 }; settings = @() } }
+        $menu = Read-LauncherMenuChoice -Page settings -Status @(
+            "统一设置中心 · 运行值 $($report.runtime.status) · 设置项 $($report.status.descriptor_count)",
+            '这里先统一查看；修改仍进入原有安全域，保存前不会改变配置。',
+            'active / next_start / pending_restart 未知时会明确显示，不猜测运行实例状态。'
+        ) -TextOnly ([ref]$textOnly)
+        $choice = $menu.Choice
+        if ($choice -eq '0') { return }
+        if ($choice -eq 'r') { continue }
+        try {
+            switch ($choice) {
+                '1' { Show-TuiResult -Title '统一设置目录' -Lines (Get-SettingsDisplayLines -Report $report) }
+                '2' {
+                    $query = (Read-Host '搜索关键词或设置 ID').Trim()
+                    if ($query) {
+                        $found = Invoke-SettingsAdmin -Config $Config -Command 'find' -Argument $query
+                        Show-TuiResult -Title "搜索结果：$query" -Lines (Get-SettingsDisplayLines -Report $found)
+                    }
+                }
+                '3' {
+                    $id = (Read-Host '设置 ID（如 media.exports）').Trim()
+                    if ($id) {
+                        $item = Invoke-SettingsAdmin -Config $Config -Command 'explain' -Argument $id
+                        Show-TuiResult -Title $item.label -Lines @(
+                            "ID：$($item.id)", "当前值：$($item.value)", "下次启动：$($item.next_start)",
+                            "来源：$($item.source)", "作用域：$($item.scope)", "生效：$($item.apply_mode)",
+                            "重启：$($item.restart_required) · 风险：$($item.risk)",
+                            "说明：$($item.explanation)"
+                        )
+                    }
+                }
+                '4' {
+                    $diff = Invoke-SettingsAdmin -Config $Config -Command 'diff'
+                    Show-TuiResult -Title 'active / next_start 差异' -Lines @($diff.reason, "待重启：$($diff.pending_restart)")
+                }
+                '5' {
+                    $validation = Invoke-SettingsAdmin -Config $Config -Command 'validate'
+                    Show-TuiResult -Title '设置校验' -Lines @(
+                        "结果：$($validation.valid)", "检查项：$($validation.settings_checked)",
+                        "访问策略：$($validation.checks.access_policy.status)",
+                        "命令策略：$($validation.checks.command_policy.status)"
+                    )
+                }
+            }
+        } catch { Write-Host '设置查看未完成；未修改配置。' -ForegroundColor Yellow; Pause-Tc }
+    }
 }
 
 function Save-LauncherOverrides {
@@ -198,8 +320,14 @@ function Get-ProfileRecords {
     if ($LASTEXITCODE -ne 0) {
         throw 'tunnel-client could not list profiles.'
     }
-    if ([string]::IsNullOrWhiteSpace(($raw -join "`n"))) { return @() }
-    $parsed = ($raw -join "`n") | ConvertFrom-Json
+    return @(ConvertFrom-LauncherProfileRecords ($raw -join "`n"))
+}
+
+function ConvertFrom-LauncherProfileRecords {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
+    $parsed = $Text | ConvertFrom-Json
+    if ($null -eq $parsed) { return @() }
     $items = if ($null -ne $parsed.PSObject.Properties['profiles']) {
         @($parsed.profiles)
     } else {
@@ -234,11 +362,16 @@ function Get-ProfileMode {
     param([hashtable]$Config, [string]$Name)
 
     $record = Get-ProfileRecord -Config $Config -Name $Name
-    if ($null -eq $record -or [string]::IsNullOrWhiteSpace([string]$record.Path) -or
-        -not (Test-Path -LiteralPath ([string]$record.Path) -PathType Leaf)) {
+    if ($null -eq $record) { return 'UNKNOWN' }
+    return (Get-ProfileFileMode ([string]$record.Path))
+}
+
+function Get-ProfileFileMode {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         return 'UNKNOWN'
     }
-    $text = [System.IO.File]::ReadAllText([string]$record.Path, [System.Text.Encoding]::UTF8)
+    $text = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
     $hot = if ($text -match '(?i)(?:^|\s)-AllowPolicyHotReload(?:\s|"|$)') { '+HOT' } else { '' }
     if ($text -match '(?i)(?:^|[/\\])run-mcp-grants\.ps1(?:\s|"|$)') {
         if ($text -match '(?i)(?:^|\s)-AllowExec(?:\s|"|$)') { return "GRANTS+EXEC$hot" }
@@ -740,6 +873,7 @@ function Start-TunnelForeground {
             throw 'Doctor failed; Tunnel was not started.'
         }
     }
+    Confirm-RecordStorage -Config $Config
     Write-Host "`n正在启动 Tunnel；它会自动拉起 TianCheng MCP。按 Ctrl+C 停止。" -ForegroundColor Green
     $supervisorEnabled = Test-SupervisorEnabled -Config $Config
     if ($supervisorEnabled) {
@@ -844,9 +978,12 @@ function Get-HealthListenerConflict {
 function Assert-TunnelCanStart {
     param([hashtable]$Config, [string]$Name)
 
-    $existing = @(Get-RunningTunnelRecords -Config $Config | Where-Object Profile -eq $Name)
-    $supervisors = @(Get-RunningSupervisorRecords -Config $Config | Where-Object Profile -eq $Name)
-    if ($existing.Count -gt 0 -or $supervisors.Count -gt 0) {
+    $probeError=$null
+    try {
+        $existing = @(Get-RunningTunnelRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
+        $supervisors = @(Get-RunningSupervisorRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
+    } catch { $probeError=$_ }
+    if ($null -eq $probeError -and ($existing.Count -gt 0 -or $supervisors.Count -gt 0)) {
         throw "Profile '$Name' 已在运行；请先检查状态，不要重复启动。"
     }
     $conflict = Get-HealthListenerConflict -Config $Config
@@ -856,66 +993,31 @@ function Assert-TunnelCanStart {
             "例如运行 netstat -ano -p tcp | findstr :$($conflict.Port)；" +
             "确认是否已有 Tunnel 在运行，不要重复启动或直接结束未知进程。")
     }
+    if ($probeError) { throw $probeError }
 }
 
 function Get-RunningTunnelRecords {
-    param([hashtable]$Config)
-
+    param([hashtable]$Config, [switch]$RequireVerified)
     if (-not $IsWindows) { return @() }
     try {
-        $expected = [System.IO.Path]::GetFullPath([string]$Config.tunnelClient)
-        return @(
-            $(if ($script:TuiStatusProbe) { Get-TuiProcessRecords -Kind tunnel }
-                else { Get-CimInstance Win32_Process -Filter "Name = 'tunnel-client.exe'" -ErrorAction Stop }) |
-                ForEach-Object {
-                    if ([string]::IsNullOrWhiteSpace([string]$_.ExecutablePath) -or
-                        -not [System.IO.Path]::GetFullPath([string]$_.ExecutablePath).Equals(
-                            $expected, [StringComparison]::OrdinalIgnoreCase
-                        )) { return }
-                    $match = [regex]::Match(
-                        [string]$_.CommandLine,
-                        '(?i)(?:^|\s)run(?:\s|$).*?(?:^|\s)--profile(?:=|\s+)["'']?([A-Za-z0-9._-]+)'
-                    )
-                    if ($match.Success) {
-                        [PSCustomObject]@{ Profile = $match.Groups[1].Value; ProcessId = [int]$_.ProcessId }
-                    }
-                }
-        )
+        $records=@(if ($script:TuiStatusProbe) { Get-TuiProcessRecords -Kind tunnel }
+            else { Get-CimInstance Win32_Process -Filter "Name = 'tunnel-client.exe'" -ErrorAction Stop })
+        return @(Select-TcManagedProcesses -Records $records -TunnelClient ([string]$Config.tunnelClient))
     } catch {
-        if ($script:TuiStatusProbe) { throw }
+        if ($script:TuiStatusProbe -or $RequireVerified) { throw }
         return @()
     }
 }
 
 function Get-RunningSupervisorRecords {
-    param([hashtable]$Config)
-
+    param([hashtable]$Config, [switch]$RequireVerified)
     if (-not $IsWindows -or -not $Config.ContainsKey('python')) { return @() }
     try {
-        $expected = [System.IO.Path]::GetFullPath([string]$Config.python)
-        $expectedPrefix = '^\s*"?' + [regex]::Escape($expected) +
-            '"?\s+-m\s+tiancheng_mcp\.tunnel_supervisor(?:\s|$)'
-        return @(
-            $(if ($script:TuiStatusProbe) { Get-TuiProcessRecords -Kind supervisor }
-                else { Get-CimInstance Win32_Process -ErrorAction Stop }) |
-                Where-Object { $_.Name -in @('python.exe', 'pythonw.exe') } |
-                ForEach-Object {
-                    $commandLine = [string]$_.CommandLine
-                    # A Windows venv launcher may report its base uv-managed
-                    # interpreter as ExecutablePath.  Validate the exact
-                    # configured launcher at argv[0] instead of rejecting it.
-                    if ($commandLine -notmatch "(?i)$expectedPrefix") { return }
-                    $match = [regex]::Match(
-                        $commandLine,
-                        '(?i)(?:^|\s)--profile(?:=|\s+)["'']?([A-Za-z0-9._-]+)'
-                    )
-                    if ($match.Success) {
-                        [PSCustomObject]@{ Profile = $match.Groups[1].Value; ProcessId = [int]$_.ProcessId }
-                    }
-                }
-        )
+        $records=@(if ($script:TuiStatusProbe) { Get-TuiProcessRecords -Kind supervisor }
+            else { Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" -ErrorAction Stop })
+        return @(Select-TcManagedProcesses -Records $records -Python ([string]$Config.python))
     } catch {
-        if ($script:TuiStatusProbe) { throw }
+        if ($script:TuiStatusProbe -or $RequireVerified) { throw }
         return @()
     }
 }
@@ -972,8 +1074,8 @@ function Get-DeveloperToolStatus {
 function Stop-TunnelProfile {
     param([hashtable]$Config, [string]$Name, [bool]$Confirmed)
 
-    $supervisors = @(Get-RunningSupervisorRecords -Config $Config | Where-Object Profile -eq $Name)
-    $records = @(Get-RunningTunnelRecords -Config $Config | Where-Object Profile -eq $Name)
+    $supervisors = @(Get-RunningSupervisorRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
+    $records = @(Get-RunningTunnelRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
     if ($records.Count -eq 0 -and $supervisors.Count -eq 0) {
         Write-Host "Profile '$Name' 当前没有运行中的 Tunnel。" -ForegroundColor Yellow
         return $false
@@ -996,7 +1098,7 @@ function Stop-TunnelProfile {
         $stopDeadline = [DateTime]::UtcNow.AddSeconds(20)
         do {
             Start-Sleep -Milliseconds 250
-            $supervisors = @(Get-RunningSupervisorRecords -Config $Config | Where-Object Profile -eq $Name)
+            $supervisors = @(Get-RunningSupervisorRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
         } while ($supervisors.Count -gt 0 -and [DateTime]::UtcNow -lt $stopDeadline)
     }
     foreach ($record in $supervisors) {
@@ -1004,7 +1106,7 @@ function Stop-TunnelProfile {
         if ($LASTEXITCODE -ne 0) { throw "Could not force-stop supervisor PID $($record.ProcessId)." }
     }
     Start-Sleep -Milliseconds 300
-    $records = @(Get-RunningTunnelRecords -Config $Config | Where-Object Profile -eq $Name)
+    $records = @(Get-RunningTunnelRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
     foreach ($record in $records) {
         & "$env:SystemRoot\System32\taskkill.exe" /PID $record.ProcessId /T /F | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not stop tunnel-client PID $($record.ProcessId)." }
@@ -1014,8 +1116,8 @@ function Stop-TunnelProfile {
             Remove-Item -LiteralPath $runtimePath -Force
         }
     }
-    $remainingSupervisors = @(Get-RunningSupervisorRecords -Config $Config | Where-Object Profile -eq $Name)
-    $remainingTunnels = @(Get-RunningTunnelRecords -Config $Config | Where-Object Profile -eq $Name)
+    $remainingSupervisors = @(Get-RunningSupervisorRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
+    $remainingTunnels = @(Get-RunningTunnelRecords -Config $Config -RequireVerified | Where-Object Profile -eq $Name)
     if ($remainingSupervisors.Count -gt 0 -or $remainingTunnels.Count -gt 0) {
         throw "Profile '$Name' still has managed processes after stop."
     }
@@ -1037,8 +1139,15 @@ function Show-Status {
     $profiles = @(Get-ProfileNames -Config $Config)
     $key = Get-KeyRecord -Config $Config
     $health = Get-HealthStatus -Config $Config
-    $running = @(Get-RunningTunnelRecords -Config $Config)
-    $supervisors = @(Get-RunningSupervisorRecords -Config $Config)
+    if ($MenuStatusProbe) {
+        # This entire report already runs inside a bounded probe process.
+        $managed=@(Get-TcManagedProcesses ([string]$Config.tunnelClient) ([string]$Config.python))
+        $running=@($managed | Where-Object Kind -eq 'tunnel')
+        $supervisors=@($managed | Where-Object Kind -eq 'supervisor')
+    } else {
+        $running = @(Get-RunningTunnelRecords -Config $Config)
+        $supervisors = @(Get-RunningSupervisorRecords -Config $Config)
+    }
     $supervisorState = Get-SupervisorState -Name $selected
     $supervisorAlive = @($supervisors | Where-Object Profile -eq $selected).Count -gt 0
     $recordedTerminal = $null -ne $supervisorState -and
@@ -1865,17 +1974,26 @@ function Get-AgentCatalogPath {
     return Join-Path $script:ProjectRoot 'state\agent-catalog.sqlite3'
 }
 
+function Get-AgentSourceInvoker {
+    param([hashtable]$Config)
+    return @{
+        FilePath=(Join-Path $script:ProjectRoot '.venv\Scripts\python.exe')
+        Arguments=@(
+            '-X','utf8','-m','tiancheng_mcp.agent_admin',
+            '--config',(Get-AgentSourceConfigPath -Config $Config),
+            '--catalog',(Get-AgentCatalogPath -Config $Config),
+            '--workspace',(Get-Workspace $Config)
+        )
+    }
+}
+
 function Invoke-AgentSourceAdmin {
     param([hashtable]$Config, [Parameter(Mandatory)][string[]]$Arguments)
 
-    $python = Join-Path $script:ProjectRoot '.venv\Scripts\python.exe'
+    $invoker=Get-AgentSourceInvoker $Config
+    $python=$invoker.FilePath
     Assert-FileExists -Path $python -Label 'Python environment'
-    $base = @(
-        '-m', 'tiancheng_mcp.agent_admin',
-        '--config', (Get-AgentSourceConfigPath -Config $Config),
-        '--catalog', (Get-AgentCatalogPath -Config $Config),
-        '--workspace', (Get-Workspace)
-    )
+    $base=$invoker.Arguments
     $raw = if ($script:TuiStatusProbe -and $Arguments[0] -in @('discover','status')) {
         Invoke-TuiProbeProcess -FilePath $python -Arguments ($base + $Arguments)
     } else { & $python @base @Arguments 2>&1 }
@@ -1973,11 +2091,13 @@ function Add-AgentSourceInteractive {
     $discovery = Invoke-AgentSourceAdmin -Config $Config -Arguments @('discover')
     Write-Host '  1. Codex (.codex\sessions)'
     Write-Host '  2. Claude Code (.claude\projects)'
+    Write-Host '  3. Antigravity CLI / agy (.gemini\antigravity-cli)'
     $choice = Read-Host '选择 provider（留空取消）'
     if ([string]::IsNullOrWhiteSpace($choice)) { return }
-    $provider = if ($choice -eq '1') { 'codex' } elseif ($choice -eq '2') { 'claude-code' } else { throw 'Provider 选择无效。' }
+    $provider = @{ '1' = 'codex'; '2' = 'claude-code'; '3' = 'agy' }[$choice]
+    if (-not $provider) { throw 'Provider 选择无效。' }
     $candidate = @($discovery.providers | Where-Object provider -eq $provider | Select-Object -First 1)[0]
-    $suggestedId = if ($provider -eq 'codex') { 'src_codex_local' } else { 'src_claude_local' }
+    $suggestedId = @{ 'codex' = 'src_codex_local'; 'claude-code' = 'src_claude_local'; 'agy' = 'src_agy_local' }[$provider]
     $sourceId = Read-Host "Source ID [$suggestedId]"
     if ([string]::IsNullOrWhiteSpace($sourceId)) { $sourceId = $suggestedId }
     $root = Read-Host "会话根目录 [$($candidate.suggested_root)]"
@@ -2111,31 +2231,61 @@ function Invoke-AgentSmokeInteractive {
 }
 
 function Show-AgentSourceMenu {
-    param([hashtable]$Config)
+    param([hashtable]$Config, [hashtable]$Session)
 
-    $textOnly = $false
-    while ($true) {
-        $statusLines=@(Get-TuiStatusLines -CacheKey 'agents' { Write-Host 'Claude 命令档位由本机 profile 决定；workspace_info 显示当前加载值。'; Write-Host 'trusted-shell 可运行宿主命令；Windows 原生环境不保证项目路径隔离。'; Show-AgentSourceState -Config $Config })
-        $menu=Read-LauncherMenuChoice -Page agents -Status $statusLines -TextOnly ([ref]$textOnly)
-        $choice=$menu.Choice
-        if ($choice -eq 'r') { continue }
-        try {
-            switch ($choice) {
-                '1' { Add-AgentSourceInteractive -Config $Config; Pause-Tc }
-                '2' { Toggle-AgentSourceInteractive -Config $Config; Pause-Tc }
-                '3' { Remove-AgentSourceInteractive -Config $Config; Pause-Tc }
-                '4' { [void](Invoke-AgentSourceAdmin -Config $Config -Arguments @('validate')); Write-Host 'Agent source policy 验证通过。' -ForegroundColor Green; Pause-Tc }
-                '5' { Refresh-AgentSourceInteractive -Config $Config; Pause-Tc }
-                '6' { Rebuild-AgentCatalogInteractive -Config $Config; Pause-Tc }
-                '7' { Invoke-AgentSmokeInteractive -Config $Config; Pause-Tc }
-                'h' { Show-MenuHelp -Section 'agents' }
-                '0' { return }
-                default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tc }
+    $ownsSession=$null -eq $Session
+    if ($ownsSession) { $Session=@{ Scope=$null; Status=$null; Discovery=$null } }
+    $admin=Get-AgentSourceInvoker $Config
+    $scope=ConvertTo-Json -Compress -InputObject $admin.Arguments
+    if ($scope -cne $Session.Scope) {
+        Close-TuiAgentSnapshots $Session
+        $Session.Scope=$scope
+        $Session.Admin=$admin
+        $Session.PolicyPath=Get-AgentSourceConfigPath $Config
+        $Session.CatalogPath=Get-AgentCatalogPath $Config
+        $Session.Status=New-TuiSnapshot
+        $Session.Discovery=New-TuiSnapshot
+    } elseif ($Session.Status.ReadAt -and -not $Session.Status.Failure -and
+        ([DateTime]::UtcNow - $Session.Status.ReadAt).TotalSeconds -ge 30) {
+        Request-TuiSnapshot $Session.Status
+    }
+
+    $textOnly=$false
+    $reader={ param($state,$wait) Read-TuiAgentStatus $state $wait }
+    try {
+        while ($true) {
+            $menu=Read-LauncherMenuChoice -Page agents -Status @(Format-TuiAgentStatus $Session) -TextOnly ([ref]$textOnly) -StatusReader $reader -StatusContext $Session
+            $choice=$menu.Choice
+            if ($choice -eq '0') { return }
+            if ($choice -eq 'r') {
+                if (-not (Test-TuiSnapshotPending $Session.Status) -and -not (Test-TuiSnapshotPending $Session.Discovery)) {
+                    Request-TuiSnapshot $Session.Status
+                    Request-TuiSnapshot $Session.Discovery
+                }
+                continue
             }
-        } catch {
-            Write-Host "操作失败：$($_.Exception.Message)" -ForegroundColor Red
-            Pause-Tc
+            Suspend-TuiSnapshot $Session.Status
+            Suspend-TuiSnapshot $Session.Discovery
+            try {
+                switch ($choice) {
+                    '1' { Add-AgentSourceInteractive -Config $Config; Pause-Tc }
+                    '2' { Toggle-AgentSourceInteractive -Config $Config; Pause-Tc }
+                    '3' { Remove-AgentSourceInteractive -Config $Config; Pause-Tc }
+                    '4' { [void](Invoke-AgentSourceAdmin -Config $Config -Arguments @('validate')); Write-Host 'Agent source policy 验证通过。' -ForegroundColor Green; Pause-Tc }
+                    '5' { Refresh-AgentSourceInteractive -Config $Config; Pause-Tc }
+                    '6' { Rebuild-AgentCatalogInteractive -Config $Config; Pause-Tc }
+                    '7' { Invoke-AgentSmokeInteractive -Config $Config; Pause-Tc }
+                    '8' { Show-AgentProfileMenu -Config $Config }
+                    default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tc }
+                }
+            } catch {
+                Write-Host "操作失败：$($_.Exception.Message)" -ForegroundColor Red
+                Pause-Tc
+            }
+            if ($choice -in @('1','2','3','5','6')) { Request-TuiSnapshot $Session.Status }
         }
+    } finally {
+        if ($ownsSession) { Close-TuiAgentSnapshots $Session }
     }
 }
 
@@ -2254,66 +2404,89 @@ function Install-Alias {
 }
 
 function Show-MainMenu {
-    $textOnly = $false
-    while ($true) {
-        try {
-            $config=Get-LauncherConfig
-            $selected=Resolve-SelectedProfile -Config $config -Requested $Profile
-        } catch {
-            $menu=Read-LauncherMenuChoice -Page main -Status @('启动配置读取失败 · 操作不可用 · R 重试 / 0 退出') -TextOnly ([ref]$textOnly)
-            if ($menu.Choice -eq '0') { return }
-            if ($menu.Choice -ne 'r') { Write-Host '请先修复本机启动配置。'; Pause-Tc }
-            continue
-        }
-        $statusLines=@(Get-TuiStatusLines -CacheKey 'main' {
-            $key=Get-KeyRecord -Config $config
-            $modeLabel = Get-ProfileMode -Config $config -Name $selected
-            $runningProfiles = @(
-                @(Get-RunningTunnelRecords -Config $config | ForEach-Object Profile) +
-                @(Get-RunningSupervisorRecords -Config $config | ForEach-Object Profile) |
-                    Sort-Object -Unique
-            )
-            $listenerConflict = if ($runningProfiles.Count -eq 0) {
-                Get-HealthListenerConflict -Config $config
-            } else { $null }
-            $runningLabel = if ($runningProfiles.Count) { $runningProfiles -join ', ' }
-                elseif ($null -ne $listenerConflict) { '未知（健康端口已占用）' } else { '未启动' }
-            $keyLabel = if ($key.Configured) { '已配置' } else { '未配置' }
-            "Profile  $selected    模式  $modeLabel    Key  $keyLabel",
-            "受管运行  $runningLabel    云端连接  未检测    刷新  $(Get-Date -Format 'HH:mm:ss')"
-        })
-        $menu=Read-LauncherMenuChoice -Page main -Status $statusLines -TextOnly ([ref]$textOnly)
-        $choice=$menu.Choice
-        try {
-            switch ($choice) {
-                '1' { Start-TunnelForeground -Config $config -Name $selected -SkipDoctorCheck:$false -ExecAlreadyAllowed:$false }
-                '2' { Start-TunnelWindow -Config $config -Name $selected -ExecAlreadyAllowed:$false; Pause-Tc }
-                '3' { [void](Stop-TunnelProfile -Config $config -Name $selected -Confirmed:$false); Pause-Tc }
-                '4' { Restart-TunnelProfile -Config $config -Name $selected -Confirmed:$false; Pause-Tc }
-                '5' { Show-DoctorResult -Config $config -Name $selected }
-                '6' { Show-ProfileMenu -Config $config }
-                '7' { Show-KeyMenu -Config $config }
-                '8' { Show-TuiResult -Title '完整状态' -Lines @(Get-TuiStatusLines -CacheKey full-status { Show-Status -Config $config }) }
-                '9' { Open-AdminUi -Config $config; Pause-Tc }
-                { $_ -match '^(?i)a$' } { Edit-SettingsInteractive -Config $config; Pause-Tc }
-                { $_ -match '^(?i)p$' } { Edit-ProxySettingsInteractive; Pause-Tc }
-                { $_ -match '^(?i)b$' } { Install-Alias; Pause-Tc }
-                { $_ -match '^(?i)d$' } { Show-AccessPolicyMenu }
-                { $_ -match '^(?i)e$' } { Show-AgentSourceMenu -Config $config }
-                { $_ -match '^(?i)c$' } { Show-CommandPolicyMenu -Config $config }
-                { $_ -match '^(?i)n$' } { Show-EnvironmentMenu -Config $config }
-                { $_ -match '^(?i)f$' } { Show-MediaMenu -Config $config }
-                { $_ -match '^(?i)o$' } { Show-RecordsMenu -Config $config }
-                'r' { continue }
-                'h' { Show-MenuHelp -Section 'main' }
-                '0' { return }
-                default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tc }
+    $textOnly=$false
+    $context=New-TuiMainStatus
+    $reader={ param($state,$wait) Read-TuiMainStatus $state $wait }
+    try {
+        while ($true) {
+            if ($context.ConfigStamp -and (Get-TuiConfigStamp) -cne $context.ConfigStamp) {
+                Request-TuiMainRefresh $context -AfterChange
+            } elseif ($context.Runtime.ReadAt -and -not $context.Runtime.Failure -and
+                ([DateTime]::UtcNow - $context.Runtime.ReadAt).TotalSeconds -ge 20) {
+                Request-TuiSnapshot $context.Runtime
             }
-        } catch {
-            Write-Host "操作失败：$($_.Exception.Message)" -ForegroundColor Red
-            Pause-Tc
+            $menu=Read-LauncherMenuChoice -Page main -Status @(Get-TuiMainLines $context) -TextOnly ([ref]$textOnly) -StatusReader $reader -StatusContext $context
+            $choice=$menu.Choice
+            if ($choice -eq '0') { return }
+            if ($choice -eq 'r') { Request-TuiMainRefresh $context; continue }
+            if ($null -eq $context.Config.Value -or $context.Config.Failure) {
+                $context.Notice='启动配置尚未就绪，请等待或按 R 重试。'
+                continue
+            }
+
+            $config=$context.Config.Value.Settings
+            $selected=$context.Config.Value.Name
+            $operating=$false
+            $context.Notice=''
+            try {
+                foreach ($snapshot in @($context.Config,$context.Profile,$context.Runtime)) {
+                    Suspend-TuiSnapshot $snapshot
+                }
+                if ($choice -in @('1','2','3','4')) {
+                    if (-not $context.Profile.Value -and (Test-TuiSnapshotPending $context.Profile)) {
+                        $context.Notice='正在确认 Profile 信息，请稍后重试。'
+                        continue
+                    }
+                    Write-Host "正在核对 '$selected' 的配置和进程…" -ForegroundColor DarkGray
+                    $target=Get-TuiActionTarget $context
+                    if ($null -eq $target) { continue }
+                    $config=$target.Config
+                    $selected=$target.Name
+                    $operating=$true
+                }
+                switch ($choice) {
+                    '1' { Start-TunnelForeground -Config $config -Name $selected -SkipDoctorCheck:$false -ExecAlreadyAllowed:$false }
+                    '2' { Start-TunnelWindow -Config $config -Name $selected -ExecAlreadyAllowed:$false; Pause-Tc }
+                    '3' { [void](Stop-TunnelProfile -Config $config -Name $selected -Confirmed:$false); Pause-Tc }
+                    '4' { Restart-TunnelProfile -Config $config -Name $selected -Confirmed:$false; Pause-Tc }
+                    '5' { Show-DoctorResult -Config $config -Name $selected }
+                    '6' { Show-ProfileMenu -Config $config; Request-TuiSnapshot $context.Profile }
+                    '7' { Show-KeyMenu -Config $config; $context.KeyLabel=Read-TuiKeyLabel $config }
+                    '8' { Show-TuiFullStatus -Config $config -Name $selected }
+                    '9' { Open-AdminUi -Config $config; Pause-Tc }
+                    { $_ -match '^(?i)a$' } { Edit-SettingsInteractive -Config $config; Pause-Tc }
+                    { $_ -match '^(?i)p$' } { Edit-ProxySettingsInteractive; Pause-Tc }
+                    { $_ -match '^(?i)b$' } { Install-Alias; Pause-Tc }
+                    { $_ -match '^(?i)d$' } { Show-AccessPolicyMenu }
+                    { $_ -match '^(?i)e$' } { Show-AgentSourceMenu -Config $config -Session $context.Agent }
+                    { $_ -match '^(?i)c$' } { Show-CommandPolicyMenu -Config $config }
+                    { $_ -match '^(?i)n$' } { Show-EnvironmentMenu -Config $config }
+                    { $_ -match '^(?i)f$' } { Show-MediaMenu -Config $config }
+                    { $_ -match '^(?i)o$' } { Show-RecordsMenu -Config $config }
+                    { $_ -match '^(?i)s$' } { Show-PersistenceMenu -Config $config }
+                    { $_ -match '^(?i)w$' } { Show-BridgeMenu -Config $config }
+                    { $_ -match '^(?i)g$' } { Show-SettingsCenter -Config $config }
+                    default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tc }
+                }
+            } catch {
+                Write-Host "操作失败：$($_.Exception.Message)" -ForegroundColor Red
+                Pause-Tc
+            } finally {
+                if ($operating) { Request-TuiMainRefresh $context -AfterChange }
+            }
         }
+    } finally {
+        foreach ($snapshot in @($context.Config,$context.Profile,$context.Runtime)) {
+            Close-TuiSnapshot $snapshot
+        }
+        Close-TuiAgentSnapshots $context.Agent
     }
+}
+
+if ($MenuStatusProbe) {
+    if ($Action -ne 'status') { throw 'MenuStatusProbe is only valid for status.' }
+    $script:TuiStatusProbe=$true
+    $script:TuiProbeDeadline=[Environment]::TickCount64 + 8000
 }
 
 if ($Action -ne 'menu') {
@@ -2348,7 +2521,19 @@ switch ($Action) {
     'key-status' { Show-KeyStatus -Config $config }
     'status' { Show-Status -Config $config }
     'open-ui' { Open-AdminUi -Config $config }
-    'settings' { Edit-SettingsInteractive -Config $config }
+    'settings' {
+        if ($SettingsCommand) {
+            $argument = if ($SettingsCommand -eq 'find' -or $SettingsCommand -eq 'explain') { $SettingId } else { $null }
+            if (($SettingsCommand -in @('find', 'explain')) -and [string]::IsNullOrWhiteSpace($argument)) {
+                throw "-SettingId is required for settings $SettingsCommand."
+            }
+            Show-SettingsCatalog -Config $config -Command $SettingsCommand -Argument $argument
+        } elseif (Test-TuiConsole) {
+            Show-SettingsCenter -Config $config
+        } else {
+            Edit-SettingsInteractive -Config $config
+        }
+    }
     'proxy' { Edit-ProxySettingsInteractive }
     'commands' {
         if ($Json) { Invoke-CommandPolicyAdmin -Config $config -Arguments @('status') | ConvertTo-Json -Depth 8 }
@@ -2361,6 +2546,10 @@ switch ($Action) {
     'records' {
         if ($Json) { Invoke-RecordsAdmin -Config $config -Arguments @('status') | ConvertTo-Json -Depth 12 }
         else { Show-RecordsMenu -Config $config }
+    }
+    'persistence' {
+        if ($Json) { Invoke-PersistenceAdmin -Config $config -Arguments @('status') | ConvertTo-Json -Depth 12 }
+        else { Show-PersistenceMenu -Config $config }
     }
     'environment' {
         if ($Json) { Invoke-EnvironmentAdmin -Config $config -Arguments @('status') | ConvertTo-Json -Depth 8 }

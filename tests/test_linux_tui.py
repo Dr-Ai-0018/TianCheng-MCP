@@ -51,11 +51,50 @@ def controller(tmp_path):
     config=directory/'tunnel.json'
     doc={'python':sys.executable,'workspace':str(workspace),'runtime_root':str(tmp_path/'runtime'),
          'access_policy':str(policy),'launcher_local_config':str(local), 'profile':'synthetic',
+         'agent_profiles':str(directory/'profiles.json'),'agent_env_file':str(directory/'agent.env'),
          'key_file':str(directory/'key.env')}
     atomic_json(config,json.dumps(doc).encode())
     admin=ADMIN['Admin'](doc,directory/'manage.py',tmp_path/'admin-state')
     terminal=SimpleNamespace(view=lambda *_:None)
     return UI['Controller'](admin,config,terminal)
+
+
+def test_agent_profile_submenu_and_shared_registration_form(controller, monkeypatch):
+    ctl=controller
+    local=Path(ctl.admin.config['launcher_local_config'])
+    ctl.admin.config.update(agent_profiles=str(local.parent/'profiles.json'),
+                            agent_env_file=str(local.parent/'agent.env'))
+    pages=[]
+    monkeypatch.setattr(ctl,'run',pages.append)
+    ctl.dispatch('agents','8')
+    assert pages==['agent_profiles']
+    monkeypatch.setattr(ctl,'interact',lambda callback:callback())
+    inputs=['codex-examplepool','codex',str(local.parent/'native'),'examplepool','none','env',
+            'SYNTHETIC_POOL_KEY','configure','process','no','yes','取消']
+    before=local.read_bytes()
+    answers(monkeypatch,*inputs)
+    ctl.dispatch('agent_profiles','2')
+    assert local.read_bytes()==before and not Path(ctl.admin.config['agent_profiles']).exists()
+    inputs[-1]='保存'
+    answers(monkeypatch,*inputs)
+    ctl.dispatch('agent_profiles','2')
+    profile=json.loads(Path(ctl.admin.config['agent_profiles']).read_bytes())['profiles'][0]
+    assert profile['name']=='codex-examplepool' and profile['provider_profile']=='examplepool'
+    rule=json.loads(local.read_bytes())['environmentRouting']['rules'][0]
+    assert rule['targets']=={'mcp':False,'agent_profiles':['codex-examplepool']}
+    assert json.loads(local.read_bytes())['unrelated_secret']=='SYNTHETIC_SECRET'
+
+
+def test_linux_environment_rejects_unregistered_target(controller,monkeypatch):
+    ctl=controller
+    local=Path(ctl.admin.config['launcher_local_config'])
+    ctl.admin.config.update(agent_profiles=str(local.parent/'profiles.json'),
+                            agent_env_file=str(local.parent/'agent.env'))
+    before=local.read_bytes()
+    answers(monkeypatch,'SYNTHETIC_POOL_KEY','process','no','missing')
+    with pytest.raises(UI['TuiError'],match='未注册'):
+        ctl.environment('6')
+    assert local.read_bytes()==before
 
 
 def answers(monkeypatch, *values):
@@ -69,6 +108,21 @@ def test_cancel_configuration_leaves_files_and_audit_untouched(controller,monkey
     ctl.environment('1')
     assert local.read_bytes()==before
     assert not ctl.admin.state.exists()
+
+
+def test_persistence_settings_preserve_unrelated_fields_and_require_save(controller,monkeypatch):
+    from contextlib import nullcontext
+    controller.terminal.plain=lambda:nullcontext()
+    monkeypatch.setattr(controller,'interact',lambda callback:callback())
+    path=Path(controller.admin.config['launcher_local_config'])
+    answers(monkeypatch,'on','保存')
+    controller.persistence('5')
+    document=json.loads(path.read_bytes())
+    assert document['persistence']['enabled'] and document['unrelated_secret']=='SYNTHETIC_SECRET'
+    before=path.read_bytes()
+    answers(monkeypatch,'off','取消')
+    controller.persistence('5')
+    assert path.read_bytes()==before
 
 
 def test_cancel_inherit_never_prompts_to_save_original_document(controller,monkeypatch):
@@ -91,6 +145,25 @@ def test_environment_edit_preserves_unrelated_fields_and_audits_hashes(controlle
     assert receipt['after_sha256']==hashlib.sha256(path.read_bytes()).hexdigest()
     assert (ctl.admin.state/receipt['backup']).read_bytes()==before
     assert 'SYNTHETIC_SECRET' not in capsys.readouterr().out
+
+
+def test_environment_routes_use_independent_targets_and_explicit_save(controller, monkeypatch):
+    local=Path(controller.admin.config['launcher_local_config'])
+    answers(monkeypatch,'CUSTOM_KEY','dotenv,process','no','codex-default','保存')
+    controller.environment('6')
+    routing=json.loads(local.read_bytes())['environmentRouting']
+    assert routing['rules']==[{'name':'CUSTOM_KEY','sources':['dotenv','process'],
+        'targets':{'mcp':False,'agent_profiles':['codex-default']}}]
+    answers(monkeypatch,'windows_user,process','保存')
+    controller.environment('9')
+    assert json.loads(local.read_bytes())['environmentRouting']['credential_sources']==['windows_user','process']
+    before=local.read_bytes()
+    answers(monkeypatch,'CUSTOM_KEY','取消')
+    controller.environment('7')
+    assert local.read_bytes()==before
+    answers(monkeypatch,'CUSTOM_KEY','保存')
+    controller.environment('7')
+    assert json.loads(local.read_bytes())['environmentRouting']['rules']==[]
 
 
 def test_stale_confirmation_does_not_overwrite_newer_configuration(controller,monkeypatch):

@@ -16,13 +16,14 @@ import re
 import tempfile
 from typing import Any, Callable
 
+from .providers import catalog_provider_ids, display_name, history_home
 from .security import FILE_ATTRIBUTE_REPARSE_POINT, WorkspaceJail, is_native_absolute_path
 
 
 AGENT_SOURCE_SCHEMA_VERSION = 1
 MAX_AGENT_SOURCE_CONFIG_BYTES = 1024 * 1024
 _SOURCE_ID = re.compile(r"src_[a-z0-9][a-z0-9_-]{2,63}")
-_PROVIDERS = frozenset({"codex", "claude-code"})
+CATALOG_PROVIDERS = _PROVIDERS = frozenset(catalog_provider_ids())
 _MODE = "catalog-read"
 _SENSITIVE_COMPONENTS = frozenset(
     {
@@ -118,10 +119,11 @@ def _canonical_source_root(raw: object, provider: str) -> Path:
             f"source root contains a sensitive component: {sorted(forbidden)[0]}"
         )
     leaf = canonical.name.casefold()
-    if provider == "codex" and leaf != "sessions":
-        raise AgentSourcePolicyError("Codex source root must be its sessions directory")
-    if provider == "claude-code" and leaf != "projects":
-        raise AgentSourcePolicyError("Claude Code source root must be its projects directory")
+    home = history_home(provider)
+    if home is not None and leaf != home.leaf:
+        raise AgentSourcePolicyError(
+            f"{display_name(provider)} source root must be its {home.leaf} directory"
+        )
     # Constructing a jail performs a second root/reparse validation and gives
     # catalog scanning the same relative-path boundary used by workspace tools.
     WorkspaceJail(canonical, create=False)
@@ -263,7 +265,8 @@ class AgentSourcePolicy:
             provider = raw_source.get("provider")
             if provider not in _PROVIDERS:
                 raise AgentSourcePolicyError(
-                    f"source {index} provider must be codex or claude-code"
+                    f"source {index} provider must be "
+                    + ", ".join(catalog_provider_ids()[:-1]) + " or " + catalog_provider_ids()[-1]
                 )
             enabled = raw_source.get("enabled", True)
             if not isinstance(enabled, bool):

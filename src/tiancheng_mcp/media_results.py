@@ -29,8 +29,10 @@ class MediaStore:
         self._entries: dict[str, tuple] = {}
         self._lock = threading.Lock()
         self._closed = False
+        self.persist = None
+        self.restore = None
 
-    def add(self, payload: dict, authorize: Callable[[], Path], *, limits: ImageLimits = ImageLimits()) -> dict:
+    def add(self, payload: dict, authorize: Callable[[], Path], *, limits: ImageLimits = ImageLimits(), descriptor=None) -> dict:
         size = len(json.dumps(payload).encode('utf-8'))
         with self._lock:
             if self._closed:
@@ -40,12 +42,23 @@ class MediaStore:
             if len(self._entries) >= self.max_items or sum(item[1] for item in self._entries.values()) + size > self.max_bytes:
                 raise ValueError('Media result cache is full; retry after results expire')
             key = secrets.token_urlsafe(24)
+            if self.persist is not None:self.persist(key,payload,limits,descriptor,self.ttl)
             self._entries[key] = (now + self.ttl, size, payload, authorize, limits)
         return {'media_id': key}
 
     def response(self, media_id: str) -> CallToolResult:
         with self._lock:
             item = self._entries.get(media_id)
+        if item is None and self.restore is not None:
+            restored=self.restore(media_id)
+            with self._lock:
+                if self._closed:raise RuntimeError('Media result cache is closed')
+                now=time.monotonic()
+                self._entries={k:v for k,v in self._entries.items() if v[0]>now}
+                if len(self._entries)>=self.max_items or sum(v[1] for v in self._entries.values())+restored[1]>self.max_bytes:
+                    raise ValueError('Media result cache is full')
+                item=self._entries.setdefault(media_id,restored)
+        with self._lock:
             if item is None or item[0] <= time.monotonic():
                 self._entries.pop(media_id, None)
                 raise ValueError('Unknown or expired media result')

@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_f699f9b7486add899027955f1b87dff6",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "change_set_id": "chg_27321e07197e4d90d196e8ddec937344",
+    "origin": "settings",
+    "state": "prepared",
+    "base_revision": "cfg_e3eb5b677deb310642b9638708ef180a",
+    "next_revision": "cfg_cd7f02ba20ab68c34dd968368fd4b671",
+    "created_at": "2026-10-26T00:29:00.000Z",
+    "expires_at": "2026-10-26T00:39:00.000Z",
+    "changes": [
+      {
+        "setting_id": "records.persistence.metadata_seconds",
+        "label": "元数据保留期",
+        "before": {
+          "value": 604800,
+          "display": "7 天"
+        },
+        "after": {
+          "value": 1209600,
+          "display": "14 天"
+        },
+        "risk": "low",
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "reason": null
+      }
+    ],
+    "derived_changes": [],
+    "affected_domains": [
+      "persistence"
+    ],
+    "risk": "low",
+    "expands_privilege": false,
+    "restart_required": true,
+    "apply_mode": "next_start",
+    "validation": {
+      "valid": true,
+      "errors": [],
+      "warnings": []
+    },
+    "rollback_target": {
+      "receipt_id": "rcpt_ca6cb4bea7c5b95f3312897dfc0cd551",
+      "revision": "cfg_e3eb5b677deb310642b9638708ef180a",
+      "label": "当前已提交配置"
+    },
+    "idempotency_key_hash": "308f7dc449fea62d7ced922ecb2f82197412643d438be542775d4a29043b81ce",
+    "commit": {
+      "catalog": true,
+      "prepare": true,
+      "commit": false,
+      "reason": "read_only_phase"
+    }
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

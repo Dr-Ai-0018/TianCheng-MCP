@@ -3,7 +3,17 @@ param(
     [string]$ConfigPath,
     [switch]$AllowExec,
     [switch]$AllowPolicyHotReload,
-    [string[]]$PassEnv = @()
+    [string[]]$PassEnv = @(),
+    # Isolated catalog source policy/database and runtime state, e.g. for acceptance runs
+    # next to a running server (which holds the default runtime-state lock).
+    [string]$AgentSources,
+    [string]$AgentCatalog,
+    [string]$RuntimeStateDirectory,
+    # http serves the gated web bridge (see scripts/start-bridge.ps1) instead of stdio.
+    [ValidateSet('stdio', 'http')][string]$Transport = 'stdio',
+    [int]$BridgePort = 18765,
+    [int]$BridgeAdminPort = 18766,
+    [string]$BridgePublicHost
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +53,9 @@ $arguments = @('-m', 'tiancheng_mcp', '--runtime-config', $localPath,
 if ($Mode -eq 'dev' -or $AllowExec) { $arguments += '--allow-exec' }
 if ($Mode -eq 'grants') { $arguments += '--allow-external-grants' }
 if ($AllowPolicyHotReload) { $arguments += '--allow-policy-hot-reload' }
+if ($AgentSources) { $arguments += @('--agent-sources', [System.IO.Path]::GetFullPath($AgentSources)) }
+if ($AgentCatalog) { $arguments += @('--agent-catalog', [System.IO.Path]::GetFullPath($AgentCatalog)) }
+if ($RuntimeStateDirectory) { $arguments += @('--runtime-state-directory', [System.IO.Path]::GetFullPath($RuntimeStateDirectory)) }
 if ($Mode -ne 'safe') {
     # Read values only for explicitly selected names; never import a dotenv.
     $envPath = [string]$config.envFile
@@ -51,6 +64,9 @@ if ($Mode -ne 'safe') {
             if ($line -notmatch '^\s*([A-Za-z_][A-Za-z0-9_()]*)\s*=\s*(.*)\s*$') { continue }
             $name = $Matches[1]
             if ($PassEnv -notcontains $name) { continue }
+            # Routed names use their configured sources in the bootstrap.
+            # Importing them here would mislabel dotenv as parent-process data.
+            if (@($config.environmentRouting.rules | ForEach-Object { $_.name }) -contains $name) { continue }
             if ($null -ne [Environment]::GetEnvironmentVariable($name, 'Process')) { continue }
             $value = $Matches[2]
             if (($value.StartsWith('"') -and $value.EndsWith('"')) -or
@@ -61,6 +77,10 @@ if ($Mode -ne 'safe') {
         }
     }
     foreach ($name in $PassEnv) { $arguments += @('--pass-env', $name) }
+}
+if ($Transport -eq 'http') {
+    $arguments += @('--transport', 'http', '--bridge-port', $BridgePort, '--bridge-admin-port', $BridgeAdminPort)
+    if ($BridgePublicHost) { $arguments += @('--bridge-public-host', $BridgePublicHost) }
 }
 & $python @arguments
 exit $LASTEXITCODE

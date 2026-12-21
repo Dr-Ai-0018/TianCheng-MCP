@@ -25,6 +25,8 @@ python -m tiancheng_mcp.observability_admin show OPERATION_ID --detail --text
 python -m tiancheng_mcp.observability_admin follow OPERATION_ID --text
 ```
 
+执行记录在本项目 `state/` 下时，`recent` 读控制面板的请求索引（`state/control-plane/request-index`，可随时删除重建），按调用时间列出所有启动里最新的调用；索引第一次建立需要多查一两次才完整。带 `--provider`、`--cursor`，或记录放在项目 `state/` 之外时，仍按原来的方式逐页扫描记录。
+
 默认输出 JSON；`--json` 显式选择同一格式，`--text` 输出经过终端控制符过滤的可读文本。`show`、`follow` 和 `export` 接受 operation ID，也接受已记录的 job/process/session/run 等关联 ID。`recent` 和 `show` 的 `--cursor` 须与原查询的筛选和详情模式一致，不能跨存储或查询类型复用。
 
 需要指定本机配置或独立验证记录时，全局参数放在子命令前：
@@ -44,14 +46,18 @@ Ctrl+C 只结束 follow 读取器，不向任务发送取消。任务完成后 f
 {
   "observability": {
     "mode": "summary",
-    "summaryRetentionDays": 30,
     "summaryMaxMiB": 256,
-    "detailRetentionDays": 7,
     "detailMaxMiB": 128,
-    "detailWindowMinutes": 30
+    "detailWindowMinutes": 30,
+    "warnTotalMiB": 1024,
+    "autoCleanup": false
   }
 }
 ```
+
+- 每次 tc 启动的记录放在 `runs/<启动ID>/` 下，MCP 每次重连是其中一个子文件夹。`summaryMaxMiB` / `detailMaxMiB` 是每个进程自己的上限，超出后丢弃新事件并如实记下丢失，不会去删别的记录。
+- 记录默认一直保留。tc 启动约 1 分钟后的维护检查会统计总占用；超过 `warnTotalMiB` 时，下次 tc 启动会提醒，可选择开启 `autoCleanup`。开启后只清理最老的、已经结束的启动（先改名，下一轮再删），旧版平铺的 `producers/` 目录不会删除。
+- 旧版的 `summaryRetentionDays` / `detailRetentionDays` 已不再生效；配置里留着也能正常启动。
 
 - `summary` 保存生命周期与受控结果；不保存 prompt、完整 argv、环境值或文件正文。
 - `detail` 为新任务额外捕获经脱敏的有限普通命令/进程输出；默认窗口 30 分钟，过期回到摘要捕获。配额只作用于额外观察副本，业务输出与执行权限保持原契约。Agent stdout/stderr 即使在 detail 下也不持久化，只保存受控 provider 元数据。

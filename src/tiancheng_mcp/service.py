@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import codecs
-import ctypes
 import hashlib
 import hmac
 import json
 import os
 import re
 import secrets
-import signal
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -25,47 +22,47 @@ from typing import Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
 from . import __version__
+from .providers import catalog_provider_ids, default_profile, default_profile_names, discover_commands as discover_provider_commands, display_name as provider_display_name
+from .providers import entry_pinned_commands, home_environment_names, profile_rules, profile_rules_for_command, run_options
 from dataclasses import replace
 from .execution_config import CaptureSettings
 from .execution_events import EventSink, OperationContext, CURRENT_OPERATION
 from .execution_lifecycle import ProcessObserver, AgentObserver
+from .execution_layout import run_from_environment
 from .execution_store import ExecutionStore
 from .execution_paths import validate_root
 from .execution_environment import base_environment, EnvironmentPolicy, validate_names
+from .environment_routing import RoutingPolicy, RoutingRuntime, windows_user_value
 from .proxy import add_agent_proxy
 from .command_policy import CommandPolicy, execution_denied
 from .command_discovery import discover_exec_commands
 from .agent_catalog import AgentCatalog
 from .agent_diagnostics import launch_metadata
-from .agent_preflight import inspect_windows_codex_home
-from .pi_adapter import PiJsonlParser
-from .agent_approvals import ManualApprovalParser, load_manual_profile
-from .agent_adapters import (
-    AgentProfile,
-    NormalizedEvent,
-    merge_codex_options,
-    normalize_codex_options,
-    redact_text,
-    summarize_codex_options,
-)
+from .agent_preflight import runtime_home_preflight
+from .agent_adapters import AgentProfile, DiscoveryContext, NormalizedEvent, redact_text
 from .agent_sources import _SENSITIVE_COMPONENTS, AgentSourcePolicy
 from .agents import (
-    MAX_AGENT_EVENTS,
-    MAX_AGENT_RUNS_PER_SESSION,
-    MAX_AGENT_SESSIONS,
     AgentProfileRegistry,
     AgentRunState,
     AgentSessionState,
     load_agent_profile_definitions,
-    new_run_id,
-    new_session_id,
 )
 from .audit import AuditLogger
 from .access_context import AccessContext, ContextJail
 from .git_runtime import GitRuntime
 from .file_operations import coordinate_mutation
-from .process_runtime import ProcessSlots, _ManagedProcess, _drain_managed_stream
-from .protocol_stream import ProtocolStreamError
+from .process_manager import (
+    MAX_MANAGED_PROCESSES,
+    MAX_PROCESS_HISTORY,
+    MAX_PROCESS_HISTORY_BYTES,
+    PROCESS_HISTORY_SECONDS,
+    Launch,
+    ProcessManager,
+    iso_timestamp,
+    process_status,
+    run_process_bounded,
+)
+from .process_runtime import _ManagedProcess
 from .search_runtime import SearchCandidates
 from .grants import ExternalGrantManager
 from .jobs import JobCancelled, JobManager, current_cancel_event, current_job_id
@@ -76,6 +73,13 @@ from .media_results import MediaStore
 from .artifacts import ArtifactStore
 from .media_config import MediaSettings
 from .attachment_io import FileReference, validate_reference, download_attachment
+from .durable_runtime import DurableRuntime
+from .agent_runtime_support import AgentSessionCache, _bounded_int, _truncate_utf8
+from .agent_approval_runtime import AgentApprovals, AgentApprovalsDependencies
+from .agent_run_queries import AgentRunQueries, AgentRunQueriesDependencies
+from .agent_run_refresh import AgentRunRefresher, AgentRunRefresherDependencies
+from .agent_run_start import AgentRunStarter, AgentRunStarterDependencies
+from .agent_sessions import AgentSessions, AgentSessionsDependencies
 
 
 DEFAULT_READ_BYTES = 256 * 1024
@@ -86,10 +90,6 @@ DEFAULT_COMMAND_OUTPUT_BYTES = 256 * 1024
 MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024
 DEFAULT_MANAGED_OUTPUT_BYTES = 512 * 1024
 MAX_MANAGED_OUTPUT_BYTES = 2 * 1024 * 1024
-MAX_MANAGED_PROCESSES = 32
-MAX_PROCESS_HISTORY = 128
-MAX_PROCESS_HISTORY_BYTES = 64 * 1024 * 1024
-PROCESS_HISTORY_SECONDS = 3600
 MAX_AGENT_RUNTIME_SECONDS = 3 * 60 * 60
 DEFAULT_GIT_OUTPUT_BYTES = 512 * 1024
 MAX_LIST_DEPTH = 5
@@ -103,9 +103,6 @@ MAX_GLOB_SCANNED_ENTRIES = 100_000
 MAX_SEARCH_SCANNED_FILES = 10_000
 DEFAULT_INTERACTIVE_TIMEOUT_SECONDS = 75
 MAX_INTERACTIVE_TIMEOUT_SECONDS = 90
-_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
-_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _SENSITIVE_GIT_COMMANDS = frozenset(
     {"credential", "credential-cache", "credential-manager", "credential-store"}
 )
@@ -173,141 +170,6 @@ def _redact_git_text(value: str) -> str:
     return redacted[:MAX_COMMAND_OUTPUT_BYTES]
 
 
-if os.name == "nt":
-
-    class _IoCounters(ctypes.Structure):
-        _fields_ = [
-            ("ReadOperationCount", ctypes.c_ulonglong),
-            ("WriteOperationCount", ctypes.c_ulonglong),
-            ("OtherOperationCount", ctypes.c_ulonglong),
-            ("ReadTransferCount", ctypes.c_ulonglong),
-            ("WriteTransferCount", ctypes.c_ulonglong),
-            ("OtherTransferCount", ctypes.c_ulonglong),
-        ]
-
-
-    class _JobObjectBasicLimitInformation(ctypes.Structure):
-        _fields_ = [
-            ("PerProcessUserTimeLimit", ctypes.c_longlong),
-            ("PerJobUserTimeLimit", ctypes.c_longlong),
-            ("LimitFlags", ctypes.c_ulong),
-            ("MinimumWorkingSetSize", ctypes.c_size_t),
-            ("MaximumWorkingSetSize", ctypes.c_size_t),
-            ("ActiveProcessLimit", ctypes.c_ulong),
-            ("Affinity", ctypes.c_size_t),
-            ("PriorityClass", ctypes.c_ulong),
-            ("SchedulingClass", ctypes.c_ulong),
-        ]
-
-
-    class _JobObjectExtendedLimitInformation(ctypes.Structure):
-        _fields_ = [
-            ("BasicLimitInformation", _JobObjectBasicLimitInformation),
-            ("IoInfo", _IoCounters),
-            ("ProcessMemoryLimit", ctypes.c_size_t),
-            ("JobMemoryLimit", ctypes.c_size_t),
-            ("PeakProcessMemoryUsed", ctypes.c_size_t),
-            ("PeakJobMemoryUsed", ctypes.c_size_t),
-        ]
-
-
-class _WindowsKillJob:
-    """Best-effort Windows Job Object that prevents surviving child processes."""
-
-    def __init__(self, process: subprocess.Popen[bytes]) -> None:
-        self._handle: int | None = None
-        if os.name != "nt":
-            return
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.CreateJobObjectW.restype = ctypes.c_void_p
-        kernel32.SetInformationJobObject.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_void_p,
-            ctypes.c_ulong,
-        ]
-        kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        handle = kernel32.CreateJobObjectW(None, None)
-        if not handle:
-            return
-        information = _JobObjectExtendedLimitInformation()
-        information.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        configured = kernel32.SetInformationJobObject(
-            handle,
-            _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
-            ctypes.byref(information),
-            ctypes.sizeof(information),
-        )
-        assigned = configured and kernel32.AssignProcessToJobObject(
-            handle, ctypes.c_void_p(int(process._handle))  # type: ignore[attr-defined]
-        )
-        if not assigned:
-            kernel32.CloseHandle(ctypes.c_void_p(handle))
-            return
-        self._handle = int(handle)
-
-    @property
-    def active(self) -> bool:
-        return self._handle is not None
-
-    def terminate(self) -> None:
-        if self._handle is None:
-            return
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.TerminateJobObject(ctypes.c_void_p(self._handle), 1)
-
-    def close(self) -> None:
-        handle, self._handle = self._handle, None
-        if handle is not None:
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.CloseHandle(ctypes.c_void_p(handle))
-
-
-def _terminate_process_tree(process: subprocess.Popen[bytes]) -> None:
-    """Terminate a process tree without invoking a command shell."""
-
-    if os.name != "nt":
-        # Every process started by this service has its own session. Kill the
-        # group even if its leader exited while a child kept running.
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        if process.poll() is None:
-            process.kill()
-        return
-    if os.name == "nt":
-        taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/taskkill.exe"
-        if taskkill.is_file():
-            try:
-                subprocess.run(
-                    [str(taskkill), "/PID", str(process.pid), "/T", "/F"],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    shell=False,
-                    creationflags=_CREATE_NO_WINDOW,
-                    timeout=5,
-                    check=False,
-                )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-    if process.poll() is None:
-        process.kill()
-
-
-def _iso_timestamp(epoch_seconds: float) -> str:
-    return datetime.fromtimestamp(epoch_seconds, UTC).isoformat()
-
-
-def _bounded_int(value: int, *, minimum: int, maximum: int, label: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise ValueError(f"{label} must be an integer")
-    if value < minimum or value > maximum:
-        raise ValueError(f"{label} must be between {minimum} and {maximum}")
-    return value
-
-
 def _detect_encoding(sample: bytes) -> str:
     if sample.startswith(codecs.BOM_UTF8):
         return "utf-8-sig"
@@ -327,157 +189,7 @@ def _decode_text(data: bytes, encoding: str, *, allow_incomplete_tail: bool) -> 
         raise
 
 
-def _truncate_utf8(text: str, maximum: int) -> tuple[str, bool, int]:
-    encoded = text.encode("utf-8")
-    if len(encoded) <= maximum:
-        return text, False, len(encoded)
-    shortened = encoded[:maximum]
-    while shortened:
-        try:
-            return shortened.decode("utf-8"), True, len(shortened)
-        except UnicodeDecodeError as exc:
-            shortened = shortened[: exc.start]
-    return "", True, 0
-
-
-def _drain_stream(stream: Any, maximum: int, result: dict[str, Any], key: str,
-                  observer: Callable[[str, dict[str, Any]], None] | None = None) -> None:
-    kept = bytearray()
-    total = 0
-    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
-    read = stream.read1 if observer is not None and hasattr(stream, 'read1') else stream.read
-    def observe(text: str) -> None:
-        if observer is not None and text:
-            try:
-                observer('output', {'stream': key, 'text': text})
-            except Exception:
-                pass
-    while True:
-        chunk = read(65536)
-        if not chunk:
-            break
-        total += len(chunk)
-        if observer is not None:
-            observe(decoder.decode(chunk))
-        if len(kept) < maximum:
-            kept.extend(chunk[: maximum - len(kept)])
-    if observer is not None:
-        observe(decoder.decode(b'', final=True))
-    result[key] = (bytes(kept), total)
-
-
-def _run_process_bounded(
-    command: Sequence[str],
-    *,
-    cwd: Path,
-    env: dict[str, str],
-    timeout_seconds: float,
-    maximum_output: int,
-    cancel_event: threading.Event | None = None,
-    observer: Callable[[str, dict[str, Any]], None] | None = None,
-) -> dict[str, Any]:
-    def observe(phase: str, value: dict[str, Any]) -> None:
-        if observer is not None:
-            try:
-                observer(phase, value)
-            except Exception:
-                pass
-    if cancel_event is not None and cancel_event.is_set():
-        raise JobCancelled("Job cancelled before process start")
-    process = subprocess.Popen(
-        list(command),
-        cwd=str(cwd),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        shell=False,
-        creationflags=_CREATE_NO_WINDOW,
-        start_new_session=os.name != "nt",
-    )
-    kill_job = _WindowsKillJob(process)
-    observe('started', {})
-    assert process.stdout is not None
-    assert process.stderr is not None
-    drained: dict[str, Any] = {}
-    stdout_thread = threading.Thread(
-        target=_drain_stream,
-        args=(process.stdout, maximum_output, drained, "stdout", observer),
-        daemon=True,
-    )
-    stderr_thread = threading.Thread(
-        target=_drain_stream,
-        args=(process.stderr, maximum_output, drained, "stderr", observer),
-        daemon=True,
-    )
-    stdout_thread.start()
-    stderr_thread.start()
-    timed_out = False
-    cancelled = False
-    try:
-        deadline = time.monotonic() + timeout_seconds
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                cancelled = True
-                if kill_job.active:
-                    kill_job.terminate()
-                else:
-                    _terminate_process_tree(process)
-                exit_code = process.wait(timeout=5)
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                timed_out = True
-                if kill_job.active:
-                    kill_job.terminate()
-                else:
-                    _terminate_process_tree(process)
-                exit_code = process.wait(timeout=5)
-                break
-            try:
-                exit_code = process.wait(timeout=min(0.2, remaining))
-                break
-            except subprocess.TimeoutExpired:
-                continue
-    except subprocess.TimeoutExpired:
-        # A stubborn process gets a final hard kill; this path is shared by
-        # cancellation and timeout and must never leave a child behind.
-        timed_out = timed_out and not cancelled
-        if kill_job.active:
-            kill_job.terminate()
-        else:
-            _terminate_process_tree(process)
-        try:
-            exit_code = process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            exit_code = process.wait(timeout=5)
-    finally:
-        # KILL_ON_JOB_CLOSE also refuses detached background children after the
-        # main process exits normally. Exec commands may not leave daemons behind.
-        if os.name != "nt":
-            _terminate_process_tree(process)
-        kill_job.close()
-    stdout_thread.join(timeout=5)
-    stderr_thread.join(timeout=5)
-    stdout_bytes, stdout_total = drained.get("stdout", (b"", 0))
-    stderr_bytes, stderr_total = drained.get("stderr", (b"", 0))
-    result = {
-        "exit_code": exit_code,
-        "stdout": stdout_bytes.decode("utf-8", errors="replace"),
-        "stderr": stderr_bytes.decode("utf-8", errors="replace"),
-        "stdout_truncated": stdout_total > len(stdout_bytes),
-        "stderr_truncated": stderr_total > len(stderr_bytes),
-        "stdout_bytes_total": stdout_total,
-        "stderr_bytes_total": stderr_total,
-        "timeout": timed_out,
-        "cancelled": cancelled,
-    }
-    observe('completed', result)
-    return result
-
-
-class TianChengService:
+class TianChengService(DurableRuntime):
     def __init__(
         self,
         workspace: str | Path,
@@ -486,6 +198,7 @@ class TianChengService:
         allow_exec: bool = False,
         passthrough_env: Sequence[str] = (),
         execution_environment: Mapping[str, object] | None = None,
+        environment_runtime: RoutingRuntime | None = None,
         allow_external_grants: bool = False,
         interactive_timeout_seconds: int = DEFAULT_INTERACTIVE_TIMEOUT_SECONDS,
         enable_jobs: bool = True,
@@ -504,6 +217,8 @@ class TianChengService:
         command_policy_path: str | Path | None = None,
         command_policy: CommandPolicy | None = None,
         media_config: dict[str, Any] | None = None,
+        persistence_config: dict[str, Any] | None = None,
+        runtime_state_directory: str | Path | None = None,
         observability_config: dict[str, Any] | None = None,
     ) -> None:
         self.capture_settings = CaptureSettings.parse(observability_config)
@@ -567,6 +282,8 @@ class TianChengService:
         policy_document["allow"] = list(validate_names([*policy_document["allow"], *self.passthrough_env]))
         self.execution_environment = EnvironmentPolicy.parse(policy_document)
         self._environment_loaded_at = datetime.now(UTC).isoformat()
+        self.environment_runtime = environment_runtime or RoutingRuntime(
+            RoutingPolicy(), user_lookup=self._windows_user_profile_credential)
         self._agent_proxy_environment = dict(agent_proxy_environment or {})
         self.agent_proxy_mode = (
             agent_proxy_mode
@@ -592,42 +309,13 @@ class TianChengService:
         self._agent_only_commands = (
             self._discover_agent_only_commands() if allow_exec else {}
         )
-        pi_command = self._agent_only_commands.get("pi")
-        self._pi_cli_digest = (
-            hashlib.sha256(Path(pi_command[-1]).read_bytes()).digest()
-            if pi_command else None
-        )
+        self._entry_digests = {  # pinned at startup; a changed entry file is refused
+            command: hashlib.sha256(Path(prefix[-1]).read_bytes()).digest()
+            for command, prefix in self._agent_only_commands.items()
+            if command in entry_pinned_commands()
+        }
         project_root = Path(__file__).resolve().parents[2]
-        profile_definitions = None
-        inherit_default_profiles = True
-        if agent_profile_config_path is not None:
-            profile_config_location = self._server_owned_config_path(
-                agent_profile_config_path, "Agent profile config"
-            )
-            if profile_config_location.exists():
-                profile_config = load_agent_profile_definitions(
-                    profile_config_location
-                )
-                profile_definitions = profile_config.profiles
-                inherit_default_profiles = profile_config.inherit_defaults
-        self.agent_profiles = AgentProfileRegistry(
-            {**self._exec_commands, **self._agent_only_commands},
-            profile_definitions=profile_definitions,
-            inherit_default_profiles=inherit_default_profiles,
-        )
-        for profile_name in self.agent_profiles.names():
-            credential_env = self.agent_profiles.get(profile_name).credential_env
-            if credential_env is not None:
-                self._validate_passthrough_env((credential_env,))
-        self._environment_credential_names = tuple(sorted({
-            *[self.agent_profiles.get(name).credential_env for name in self.agent_profiles.names()
-              if self.agent_profiles.get(name).credential_env is not None],
-            *[definition["credential_env"] for definition in (profile_definitions or ())
-              if definition.get("credential_env") is not None],
-        }))
-        for name in self._environment_credential_names:
-            self._validate_passthrough_env((name,))
-        self._agent_credentials = self._load_agent_credentials(agent_env_file)
+        self._init_agent_profiles(agent_profile_config_path, agent_env_file)
         self.agent_source_policy_path = (
             Path(agent_source_policy_path)
             if agent_source_policy_path is not None
@@ -660,29 +348,150 @@ class TianChengService:
         self._audit_health_lock = threading.Lock()
         self._audit_failure_count = 0
         self._audit_last_error_type: str | None = None
-        self._agent_sessions: dict[str, AgentSessionState] = {}
-        self._agent_lock = threading.RLock()
-        self._processes: dict[str, _ManagedProcess] = {}
-        self._process_lock = threading.Lock()
-        self._process_slots = ProcessSlots()
-        self._process_closing = False
-        self._expired_processes: dict[str, float] = {}
-        self._agent_process_history: dict[str, dict[str, Any]] = {}
-        self.jobs: JobManager | None = JobManager() if enable_jobs else None
+        self.processes = ProcessManager(persist=self._persist_process,
+                                        report_callback_error=self._report_process_callback_error)
+        self._init_durability(persistence_config,runtime_state_directory)
+        if self.runtime_store is not None:
+            self.media.persist=self._save_runtime_media
+            self.media.restore=self._load_runtime_media
+            self.artifacts.persist=self._save_runtime_artifact
+            self.artifacts.restore=self._load_runtime_artifact
+        self._init_agent_runtime()
+        self.jobs: JobManager | None = (JobManager(store=self.runtime_store,
+            snapshot=self._runtime_job_snapshot,authorize_history=self._authorize_runtime_result)
+            if enable_jobs else None)
         self._grant_reaper_stop = threading.Event()
         self._grant_reaper: threading.Thread | None = None
         if self.external_grants.enabled and self.jobs is not None:
-            self._grant_reaper = threading.Thread(
-                target=self._grant_reaper_loop,
-                name="tiancheng-grant-reaper",
-                daemon=True,
-            )
+            self._grant_reaper = threading.Thread(target=self._grant_reaper_loop, name="tiancheng-grant-reaper", daemon=True)
             self._grant_reaper.start()
 
         if self.capture_settings.mode != 'off':
-            self.execution_store = ExecutionStore(self.execution_record_root, self.capture_settings,
-                                                  workspace=self.jail.root)
+            self.execution_store = ExecutionStore(self.execution_record_root, self.capture_settings,  # joins the tc run
+                workspace=self.jail.root, producer_origin='mcp', run_id=run_from_environment())
             self.execution_sink = EventSink(self.execution_store)
+
+    def _init_agent_profiles(self, agent_profile_config_path, agent_env_file):
+        profile_definitions = None
+        inherit_default_profiles = True
+        if agent_profile_config_path is not None:
+            profile_config_location = self._server_owned_config_path(
+                agent_profile_config_path, "Agent profile config"
+            )
+            if profile_config_location.exists():
+                profile_config = load_agent_profile_definitions(
+                    profile_config_location
+                )
+                profile_definitions = profile_config.profiles
+                inherit_default_profiles = profile_config.inherit_defaults
+        self.agent_profiles = AgentProfileRegistry(
+            {**self._exec_commands, **self._agent_only_commands},
+            profile_definitions=profile_definitions,
+            inherit_default_profiles=inherit_default_profiles,
+        )
+        declared_profiles = {d["name"] for d in (profile_definitions or ())}
+        if inherit_default_profiles:
+            declared_profiles.update(default_profile_names())
+        if self.environment_runtime.unknown_profiles(declared_profiles):
+            raise ValueError("Environment routing targets an unregistered Agent profile")
+        for profile_name in self.agent_profiles.names():
+            credential_env = self.agent_profiles.get(profile_name).credential_env
+            if credential_env is not None:
+                self._validate_passthrough_env((credential_env,))
+        self._environment_credential_names = tuple(sorted({
+            *[r.name for r in self.environment_runtime.policy.rules],
+            *[self.agent_profiles.get(name).credential_env for name in self.agent_profiles.names()
+              if self.agent_profiles.get(name).credential_env is not None],
+            *[definition["credential_env"] for definition in (profile_definitions or ())
+              if definition.get("credential_env") is not None],
+        }))
+        for name in self._environment_credential_names:
+            self._validate_passthrough_env((name,))
+        self._agent_credentials = self._load_agent_credentials(agent_env_file)
+
+    @property
+    def _agent_sessions(self):
+        return self.agent_sessions.cache.sessions
+
+    @property
+    def _agent_lock(self):
+        return self.agent_sessions.cache.lock
+
+    def _init_agent_runtime(self):  # Keep facade instrumentation hooks in injected callbacks.
+        cache = AgentSessionCache()
+        self.agent_sessions = AgentSessions(AgentSessionsDependencies(
+            agent_working_directory=lambda *a, **kw: self._agent_working_directory(*a, **kw),
+            authorize_agent_runtime_home=lambda *a, **kw: self._authorize_agent_runtime_home(*a, **kw),
+            authorize_agent_cwd=lambda *a, **kw: self._authorize_agent_cwd(*a, **kw),
+            authorize_host_shell_session=lambda *a, **kw: self._authorize_host_shell_session(*a, **kw),
+            load_runtime_session=lambda *a, **kw: self._load_runtime_session(*a, **kw),
+            prepare_agent_options=lambda *a, **kw: self._prepare_agent_options(*a, **kw),
+            refresh_agent_run=lambda *a, **kw: self._refresh_agent_run(*a, **kw),
+            require_agent_catalog=lambda *a, **kw: self._require_agent_catalog(*a, **kw),
+            save_runtime_session=lambda *a, **kw: self._save_runtime_session(*a, **kw),
+            session_proxy_enabled=lambda *a, **kw: self._session_proxy_enabled(*a, **kw),
+            profiles=lambda: self.agent_profiles,
+            source_policy=lambda: self.agent_source_policy,
+            processes=self.processes,
+            store=lambda: self.runtime_store,
+        ), cache)
+        self.agent_run_starter = AgentRunStarter(AgentRunStarterDependencies(
+            agent_commands=lambda: self._agent_only_commands,
+            agent_outcomes=lambda *a, **kw: self._agent_outcomes(*a, **kw),
+            agent_working_directory=lambda *a, **kw: self._agent_working_directory(*a, **kw),
+            authorize_agent_runtime_home=lambda *a, **kw: self._authorize_agent_runtime_home(*a, **kw),
+            authorize_host_shell_session=lambda *a, **kw: self._authorize_host_shell_session(*a, **kw),
+            check_runtime_session_directory=lambda *a, **kw: self._check_runtime_session_directory(*a, **kw),
+            discover_agent_only_commands=lambda *a, **kw: self._discover_agent_only_commands(*a, **kw),
+            evict_agent_session_cache_locked=lambda *a, **kw: self._evict_agent_session_cache_locked(*a, **kw),
+            exec_commands=lambda: self._exec_commands,
+            execution_environment=lambda *a, **kw: self._execution_environment(*a, **kw),
+            flush_manual_protocol=lambda *a, **kw: self._flush_manual_protocol(*a, **kw),
+            get_agent_session=lambda *a, **kw: self._get_agent_session(*a, **kw),
+            entry_digest=lambda command: self._entry_digests.get(command),
+            prepare_agent_options=lambda *a, **kw: self._prepare_agent_options(*a, **kw),
+            reauthorize_attached_session=lambda *a, **kw: self._reauthorize_attached_session(*a, **kw),
+            refresh_agent_run=lambda *a, **kw: self._refresh_agent_run(*a, **kw),
+            runtime_launch_failed=lambda *a, **kw: self._runtime_launch_failed(*a, **kw),
+            runtime_profile_signature=lambda *a, **kw: self._runtime_profile_signature(*a, **kw),
+            runtime_scope=lambda *a, **kw: self._runtime_scope(*a, **kw),
+            runtime_try=lambda *a, **kw: self._runtime_try(*a, **kw),
+            save_runtime_run=lambda *a, **kw: self._save_runtime_run(*a, **kw),
+            start_managed_process_prepared=lambda *a, **kw: self._start_managed_process_prepared(*a, **kw),
+            profiles=lambda: self.agent_profiles,
+            agent_run_inspect=lambda *a, **kw: self.agent_run_inspect(*a, **kw),
+            audited=lambda *a, **kw: self.audited(*a, **kw),
+            sink=lambda: self.execution_sink,
+            processes=self.processes,
+            store=lambda: self.runtime_store,
+        ), cache)
+        self.agent_run_refresh = AgentRunRefresher(AgentRunRefresherDependencies(
+            authorize_runtime_result=lambda *a, **kw: self._authorize_runtime_result(*a, **kw),
+            flush_manual_protocol=lambda *a, **kw: self._flush_manual_protocol(*a, **kw),
+            process_output=lambda *a, **kw: self._process_output(*a, **kw),
+            runtime_try=lambda *a, **kw: self._runtime_try(*a, **kw),
+            save_runtime_run=lambda *a, **kw: self._save_runtime_run(*a, **kw),
+            mark_conversation=lambda session: self.agent_sessions.mark_conversation(session),
+            profiles=lambda: self.agent_profiles,
+            processes=self.processes,
+        ))
+        self.agent_run_queries = AgentRunQueries(AgentRunQueriesDependencies(
+            agent_run_payload=lambda *a, **kw: self._agent_run_payload(*a, **kw),
+            authorize_runtime_result=lambda *a, **kw: self._authorize_runtime_result(*a, **kw),
+            get_agent_session=lambda *a, **kw: self._get_agent_session(*a, **kw),
+            load_runtime_run=lambda *a, **kw: self._load_runtime_run(*a, **kw),
+            refresh_agent_run=lambda *a, **kw: self._refresh_agent_run(*a, **kw),
+            processes=self.processes,
+            store=lambda: self.runtime_store,
+        ))
+        self.agent_approval_runtime = AgentApprovals(AgentApprovalsDependencies(
+            agent_working_directory=lambda *a, **kw: self._agent_working_directory(*a, **kw),
+            append_agent_event=lambda *a, **kw: self._append_agent_event(*a, **kw),
+            get_agent_run=lambda *a, **kw: self._get_agent_run(*a, **kw),
+            reauthorize_attached_session=lambda *a, **kw: self._reauthorize_attached_session(*a, **kw),
+            refresh_agent_run=lambda *a, **kw: self._refresh_agent_run(*a, **kw),
+            processes=self.processes,
+        ))
 
     def _load_access_policy(self) -> AccessPolicy:
         try:
@@ -715,7 +524,14 @@ class TianChengService:
                 self.agent_profiles.get(name) for name in self.agent_profiles.names()
             )
             if profile.credential_env is not None
+            and not self.environment_runtime.has_rule(profile.credential_env)
+            and "dotenv" in self.environment_runtime.policy.credential_sources
         }
+        if selected:
+            sources = self.environment_runtime.policy.credential_sources
+            earlier = sources[:sources.index("dotenv")]
+            selected = {name for name in selected if self.environment_runtime.resolve(
+                name, earlier, dotenv={})[0] is None}
         if path is None or not selected:
             return {}
         location = self._server_owned_config_path(path, "Agent environment file")
@@ -968,14 +784,17 @@ class TianChengService:
         if self.jobs is None:
             return self.audited(tool, relative_path, operation)
         context = CURRENT_OPERATION.get()
+        runtime_scope=self._runtime_scope(relative_path,metadata,operation=tool)
         record = self.jobs.submit(
             tool,
-            lambda _cancel_event: self.audited(tool, relative_path, operation, observation=context),
+            lambda _cancel_event: self._run_runtime_operation(runtime_scope,
+                lambda:self.audited(tool,relative_path,operation,observation=context)),
             metadata=metadata,
             idempotency_key=idempotency_key,
             idempotency_fingerprint=idempotency_fingerprint,
             observation_context=context,
             observer=self._observe_job if self.execution_sink is not None else None,
+            result_scope=runtime_scope,
         )
         if context is not None:
             original = record.observation_context
@@ -989,7 +808,13 @@ class TianChengService:
         if completed:
             if record.exception is not None:
                 raise record.exception
+            if record.historical and record.result_availability!='available':
+                raise RuntimeError('Historical result is unavailable; original task was not re-executed')
             result = record.result
+            if record.historical and record.result_projection.get('redacted') and isinstance(result,dict):
+                result={**result,'historical':True,'result_projection':record.result_projection}
+            if record.persistence_error and isinstance(result,dict):
+                result={**result,'persistence_error':record.persistence_error}
         else:
             result = {'execution': 'background', 'job_id': record.job_id, 'state': record.state,
                       'operation': record.operation,
@@ -1092,6 +917,7 @@ class TianChengService:
     def workspace_info(self) -> dict[str, Any]:
         return {
             "audit_health": self._audit_health(),
+            "runtime_state_health": self.runtime_state_health(),
             "execution_record_health": (self.execution_store.health() if self.execution_store
                                         else {"mode": "off", "storage_available": False}),
             "workspace_root": str(self.jail.root),
@@ -1131,6 +957,10 @@ class TianChengService:
                 "configuration_role": "active",
                 "loaded_at": self._environment_loaded_at,
             },
+            "environment_routing": {
+                "configuration_role": "active", "loaded_at": self._environment_loaded_at,
+                **self.environment_runtime.summary(include_rules=False),
+            },
             "agent_proxy_mode": self.agent_proxy_mode,
             "agent_proxy_configured": bool(self._agent_proxy_environment),
             "available_exec_commands": (
@@ -1148,19 +978,10 @@ class TianChengService:
 
     def agent_catalog_providers(self) -> dict[str, Any]:
         self._require_agent_catalog()
-        runtime = {
-            item["provider"]: item for item in self.agent_profiles.providers()
-        }
-        configured = {
-            source.provider
-            for source in self.agent_source_policy.sources
-            if source.enabled
-        }
+        runtime = {item["provider"]: item for item in self.agent_profiles.providers()}
+        configured = {source.provider for source in self.agent_source_policy.sources if source.enabled}
         providers: list[dict[str, Any]] = []
-        for provider, display_name in (
-            ("codex", "Codex"),
-            ("claude-code", "Claude Code"),
-        ):
+        for provider in catalog_provider_ids():
             runtime_summary = runtime.get(provider)
             capabilities = (
                 dict(runtime_summary["capabilities"])
@@ -1181,7 +1002,7 @@ class TianChengService:
             providers.append(
                 {
                     "provider": provider,
-                    "display_name": display_name,
+                    "display_name": provider_display_name(provider),
                     "catalog_parser": True,
                     "source_configured": provider in configured,
                     "runtime_available": runtime_summary is not None,
@@ -1304,39 +1125,9 @@ class TianChengService:
         if self.jobs is not None:
             for grant_id in self.external_grants.expire():
                 self.jobs.cancel_for_grant(grant_id, "grant expired or static policy denied")
-        revoked_runs = self._stop_revoked_claude_command_runs()
-        return {"reloaded": True, "revoked_claude_runs": revoked_runs, **loaded.summary()}
-
-    def _stop_revoked_claude_command_runs(self) -> int:
-        """Apply a hot policy revocation to already running trusted shells."""
-
-        with self._agent_lock:
-            sessions = list(self._agent_sessions.values())
-        stopped = 0
-        for session in sessions:
-            if session.claude_command_mode != "trusted-shell":
-                continue
-            with session.lock:
-                try:
-                    profile = self.agent_profiles.get(session.profile)
-                    self._agent_working_directory(session)
-                    self._authorize_claude_command_session(session, profile)
-                except (PermissionError, FileNotFoundError, ValueError, WorkspaceSecurityError):
-                    for run in session.runs.values():
-                        with run.lock:
-                            if run.state not in {"queued", "running"}:
-                                continue
-                            run.cancelled = True
-                            run.terminal_override = "cancelled"
-                            run.state = "cancelled"
-                            run.error_summary = "Claude command permission revoked"
-                            run.ended_epoch = time.time()
-                        try:
-                            self._stop_process(run.process_id, force=True)
-                        except (FileNotFoundError, RuntimeError):
-                            pass
-                        stopped += 1
-        return stopped
+        revoked_runs = self.agent_sessions.stop_revoked_host_shell_runs()
+        return {"reloaded": True, "revoked_host_shell_runs": revoked_runs, **loaded.summary(),
+                "revoked_claude_runs": revoked_runs}  # deprecated-alias
 
     def _require_policy_hot_reload(self) -> None:
         if not self.allow_policy_hot_reload:
@@ -1361,6 +1152,7 @@ class TianChengService:
             raise PermissionError("Only an existing directory can be whitelisted")
         project_root = Path(__file__).resolve().parents[2]
         protected = [project_root, self.audit_directory, self.access_policy_path.parent]
+        if self.runtime_store is not None: protected.append(self.runtime_store.root)
         if self.execution_record_root is not None:
             protected.append(self.execution_record_root)
         for reserved in protected:
@@ -1443,7 +1235,7 @@ class TianChengService:
             "paths": [str(target) for target in targets],
             "mode": mode,
             "allow_exec": bool(allow_exec),
-            "expires_at": _iso_timestamp(now + 300),
+            "expires_at": iso_timestamp(now + 300),
             "status": "pending",
             "effect": (
                 "On approval these directories are written into the access policy "
@@ -1520,7 +1312,7 @@ class TianChengService:
                     "paths": item["paths"],
                     "mode": item["mode"],
                     "allow_exec": item["allow_exec"],
-                    "expires_at": _iso_timestamp(item["expires_at"]),
+                    "expires_at": iso_timestamp(item["expires_at"]),
                 }
                 for item in self._policy_changes.values()
                 if item["expires_at"] > now
@@ -1563,6 +1355,8 @@ class TianChengService:
         )
 
     def _scoped_service(self, context: AccessContext, *, allow_exec: bool = False) -> TianChengService:
+        if self.runtime_store is not None:
+            context=replace(context,protected_roots=(*context.protected_roots,self.runtime_store.root))
         if self.execution_record_root is not None:
             context = replace(context, protected_roots=(*context.protected_roots, self.execution_record_root))
         scoped = TianChengService(
@@ -1578,6 +1372,7 @@ class TianChengService:
         scoped.execution_sink = self.execution_sink
         scoped._owns_execution_store = False
         scoped._environment_credential_names = self._environment_credential_names
+        scoped.environment_runtime = self.environment_runtime
         scoped.jail = ContextJail(context)
         return scoped
 
@@ -1838,8 +1633,8 @@ class TianChengService:
             "name": path.name or self.jail.root.name,
             "type": kind,
             "size": size,
-            "modified_at": _iso_timestamp(stat_result.st_mtime),
-            "created_at": _iso_timestamp(stat_result.st_ctime),
+            "modified_at": iso_timestamp(stat_result.st_mtime),
+            "created_at": iso_timestamp(stat_result.st_ctime),
         }
 
     def list_dir(self, path: str = ".", depth: int = 1) -> dict[str, Any]:
@@ -1890,7 +1685,7 @@ class TianChengService:
                             "name": child.name,
                             "type": "reparse_point",
                             "size": None,
-                            "modified_at": _iso_timestamp(stat_result.st_mtime),
+                            "modified_at": iso_timestamp(stat_result.st_mtime),
                         }
                     )
             if truncated:
@@ -1914,6 +1709,7 @@ class TianChengService:
             max_bytes, minimum=1, maximum=MAX_HASH_FILE_BYTES, label="max_bytes"
         )
         checked = self.jail.resolve(path, must_exist=True, expect="file")
+        self._capture_runtime_sources([checked])
         size = checked.stat().st_size
         if size > maximum:
             raise ValueError(
@@ -1954,11 +1750,12 @@ class TianChengService:
             max_output_bytes=max_output_bytes, max_edge=max_edge)
         authorize = lambda: self._resolve_media_path(path, external=external, grant_id=grant_id)
         checked = authorize()
+        descriptor=self._runtime_source_descriptor(path,checked,external,grant_id)
         payload = decode_image(checked, mode, limits=limits, cancel=current_cancel_event())
         if authorize() != checked:
             raise ValueError("Media source changed during decoding")
         payload['metadata']['effective_limits'] = self.media_settings.image_limits.values(limits)
-        return {**self.media.add(payload, authorize, limits=limits), 'media': payload['metadata']}
+        return {**self.media.add(payload, authorize, limits=limits,descriptor=descriptor), 'media': payload['metadata']}
 
     def media_result(self, job_id: str):
         if self.jobs is None:
@@ -1979,7 +1776,9 @@ class TianChengService:
     def export_file(self, path: str, *, external: bool = False, grant_id: str | None = None) -> dict[str, Any]:
         if not self.media_settings.exports:
             raise PermissionError('File exports are disabled in local media settings')
-        return self.artifacts.export(lambda: self._resolve_media_path(path, external=external, grant_id=grant_id))
+        authorize=lambda: self._resolve_media_path(path,external=external,grant_id=grant_id)
+        descriptor=self._runtime_source_descriptor(path,authorize(),external,grant_id)
+        return self.artifacts.export(authorize,descriptor=descriptor)
 
     def import_attachment(self, file: FileReference, destination: str | None = None, *,
                           expected_sha256: str | None = None, expected_size_bytes: int | None = None) -> dict[str, Any]:
@@ -2727,6 +2526,7 @@ class TianChengService:
         selection = SearchCandidates(self.jail, base, glob_pattern, include_hidden,
             respect_gitignore, include_internal, scan_limit, per_file_limit,
             MAX_SEARCH_SCANNED_FILES, timeout_seconds, cancel_event).collect()
+        self._capture_runtime_sources(selection.paths)
         started = selection.started
         candidates = [self.jail.relative(path) for path in selection.paths]
         scanned_files = len(candidates)
@@ -2756,7 +2556,7 @@ class TianChengService:
             if not case_sensitive:
                 arguments.append("--ignore-case")
             arguments.extend(("--", query, *candidates[offset : offset + batch_size]))
-            result = _run_process_bounded(
+            result = run_process_bounded(
                 arguments,
                 cwd=self.jail.root,
                 env=environment,
@@ -2862,6 +2662,7 @@ class TianChengService:
         selection = SearchCandidates(self.jail, base, glob_pattern, include_hidden,
             respect_gitignore, include_internal, scan_limit, min(MAX_SEARCH_FILE_BYTES, scan_limit),
             MAX_SEARCH_SCANNED_FILES, timeout_seconds, cancel_event).collect()
+        self._capture_runtime_sources(selection.paths)
         truncated = selection.truncated
         examined_files = selection.examined_entries
         for checked in selection.paths:
@@ -2973,7 +2774,7 @@ class TianChengService:
             raise WorkspaceSecurityError("Git object alternates are not allowed")
         if not self.git_executable:
             raise RuntimeError("Git is not available")
-        GitRuntime(self.git_executable, _run_process_bounded).validate_config(
+        GitRuntime(self.git_executable, run_process_bounded).validate_config(
             git_directory / "config", env=self._git_environment(),
             timeout_seconds=10, maximum_output=2 * 1024 * 1024,
             cancel_event=self._cancel_event(),
@@ -3005,7 +2806,7 @@ class TianChengService:
             if current == self.jail.root:
                 break
             current = current.parent
-        result = GitRuntime(self.git_executable, _run_process_bounded).run(
+        result = GitRuntime(self.git_executable, run_process_bounded).run(
             repo_path, arguments, allow_exec=self.allow_exec,
             env=environment,
             timeout_seconds=timeout_seconds,
@@ -3429,30 +3230,8 @@ class TianChengService:
         return discover_exec_commands(self.jail.root)
 
     def _discover_agent_only_commands(self) -> dict[str, list[str]]:
-        discovered: dict[str, list[str]] = {}
-        claude_executable = shutil.which("claude.exe") or shutil.which("claude")
-        if claude_executable:
-            claude_path = Path(claude_executable).resolve()
-            if claude_path.suffix.casefold() not in {".cmd", ".ps1"}:
-                discovered["claude"] = [str(claude_path)]
-        if self._pi_cli_entry is not None:
-            entry = Path(self._pi_cli_entry)
-            if not entry.is_absolute() or entry.suffix.casefold() != ".js":
-                raise ValueError("Pi CLI entry must be an absolute JavaScript file")
-            if not entry.is_file():
-                raise ValueError("Pi CLI entry must be an existing regular file")
-            for component in (entry, *entry.parents):
-                if component.is_symlink() or (
-                    hasattr(component, "is_junction") and component.is_junction()
-                ):
-                    raise ValueError("Pi CLI entry cannot traverse a link or junction")
-            resolved = entry.resolve(strict=True)
-            if entry.is_relative_to(self.jail.root) or resolved.is_relative_to(self.jail.root):
-                raise PermissionError("Pi CLI entry cannot be inside the workspace")
-            node = self._exec_commands.get("node")
-            if not node:
-                raise RuntimeError("Pi CLI entry requires a trusted Node executable")
-            discovered["pi"] = [*node, str(resolved)]
+        context = DiscoveryContext(self.jail.root, node=self._exec_commands.get("node"), configured_entry=self._pi_cli_entry)
+        discovered = discover_provider_commands(context, exec_builtin=False)
         for command in discovered.values():
             executable = Path(command[0]).resolve()
             try:
@@ -3467,27 +3246,16 @@ class TianChengService:
     @staticmethod
     def _windows_user_profile_credential(name: str) -> str | None:
         """Resolve only a profile-declared user variable, without logging it."""
-        if os.name != "nt":
-            return None
-        try:
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-                value, kind = winreg.QueryValueEx(key, name)
-        except (OSError, ImportError):
-            return None
-        if (kind not in {winreg.REG_SZ, winreg.REG_EXPAND_SZ}
-            or not isinstance(value, str) or not value or "\x00" in value):
-            return None
-        return value
+        return windows_user_value(name)
 
     def _execution_environment(
         self,
         *,
         include_passthrough_env: bool = True,
         profile_credential_env: str | None = None,
-        allow_user_credential_fallback: bool = False,
+        agent_profile: str | None = None,
         overrides: Mapping[str, str] | None = None,
-        codex_home: str | None = None,
+        runtime_home: tuple[str, str] | None = None,
         include_agent_proxy: bool = False,
     ) -> dict[str, str]:
         system_root = os.environ.get("SystemRoot", r"C:\Windows")
@@ -3519,17 +3287,19 @@ class TianChengService:
         profile_keys = self._environment_credential_names
         policy = self.execution_environment if include_passthrough_env else EnvironmentPolicy()
         environment = policy.build(environment, credential_names=profile_keys)
-        if profile_credential_env is not None:
-            # A process-level value wins over the optional dotenv fallback.
-            # Crucially, only the credential bound to the selected profile is
-            # copied into this child environment.
-            value = os.environ.get(profile_credential_env)
-            if value is None:
-                value = self._agent_credentials.get(profile_credential_env)
-            if value is None and allow_user_credential_fallback:
-                value = self._windows_user_profile_credential(profile_credential_env)
+        if profile_credential_env is not None and not self.environment_runtime.has_rule(profile_credential_env):
+            # Source order is host-configurable and shared by every provider.
+            value, _ = self.environment_runtime.resolve(
+                profile_credential_env, self.environment_runtime.policy.credential_sources,
+                dotenv=self._agent_credentials)
             if value is not None:
                 environment[profile_credential_env] = value
+                if value:
+                    # User-environment fallback can change after startup. Keep
+                    # its values out of durable result projections as well.
+                    with self._agent_lock:
+                        self._persistence_secrets = tuple(sorted(
+                            {*self._persistence_secrets, value}, key=len, reverse=True))
         for name, value in (overrides or {}).items():
             if name not in _AGENT_ENVIRONMENT_OVERRIDE_NAMES:
                 raise PermissionError(
@@ -3540,13 +3310,18 @@ class TianChengService:
                     f"Per-run environment variable {name!r} must be bounded text"
                 )
             environment[name] = value
-        if codex_home is not None:
-            # This value comes only from a server-owned AgentProfile.  It is a
-            # dedicated parameter rather than an arbitrary env map so MCP
-            # callers cannot select or overwrite another profile's home.
-            environment["CODEX_HOME"] = codex_home
+        if runtime_home is not None:
+            # (provider home variable, path) from a server-owned AgentProfile.
+            # It is a dedicated parameter rather than an arbitrary env map so
+            # MCP callers cannot select or overwrite another profile's home.
+            home_name, home_path = runtime_home
+            if home_name not in home_environment_names():
+                raise PermissionError("Runtime home variable is not provider-owned")
+            environment[home_name] = home_path
         if include_agent_proxy:
             add_agent_proxy(environment, self._agent_proxy_environment)
+        if not include_passthrough_env:
+            self.environment_runtime.apply_agent(environment, agent_profile or "")
         return environment
 
     def _prepare_exec_command(self, key: str, arguments: list[str]) -> list[str]:
@@ -3601,6 +3376,7 @@ class TianChengService:
         if decision.rule_path is None:
             raise PermissionError("No enabled static exec rule covers this working directory")
         reserved = (self.execution_record_root,) if self.execution_record_root is not None else ()
+        if self.runtime_store is not None: reserved=(*reserved,self.runtime_store.root)
         context = AccessContext(decision.rule_path, "exec", lambda: self.access_policy,
                                 protected_roots=reserved)
         jail = ContextJail(context)
@@ -3669,7 +3445,7 @@ class TianChengService:
                 sink.emit(process_context, 'process', phase, facts,
                           operation_outcome=self._observed_outcome(facts) if phase == 'completed' else 'pending')
         working_directory = self._execution_working_directory(working_directory)
-        result = _run_process_bounded(
+        result = run_process_bounded(
             prepared_command,
             cwd=working_directory,
             env=self._execution_environment(),
@@ -3687,149 +3463,6 @@ class TianChengService:
             **result,
         }
 
-    def _managed_process_status(self, record: _ManagedProcess) -> dict[str, Any]:
-        running = record.ended_epoch is None
-        if running:
-            state = "running"
-        elif record.timed_out:
-            state = "timed_out"
-        elif record.stop_requested:
-            state = "stopped"
-        else:
-            state = "exited"
-        ended = record.ended_epoch
-        return {
-            "process_id": record.process_id,
-            "session_id": record.session_id,
-            "pid": record.pid,
-            "command": record.command,
-            "cwd": record.cwd,
-            "state": state,
-            "running": running,
-            "exit_code": record.exit_code if not running else None,
-            "timed_out": record.timed_out,
-            "stdin_closed": record.stdin_closed,
-            "resources_released": record.resources_released,
-            "resource_cleanup_error": getattr(record, "resource_cleanup_error", None),
-            "output_drain_incomplete": record.output_drain_incomplete,
-            "history_expires_at": (
-                _iso_timestamp(ended + PROCESS_HISTORY_SECONDS)
-                if ended is not None and record.owner == "process" else None
-            ),
-            "started_at": _iso_timestamp(record.started_epoch),
-            "ended_at": _iso_timestamp(ended) if ended is not None else None,
-            "runtime_seconds": round((ended or time.time()) - record.started_epoch, 3),
-            "max_runtime_seconds": record.max_runtime_seconds,
-        }
-
-    def _watch_managed_process(self, record: _ManagedProcess, slot_token: object) -> None:
-        process = record.process
-        kill_job = record.kill_job
-        exit_code = None
-        try:
-            try:
-                exit_code = process.wait(timeout=record.max_runtime_seconds)
-            except subprocess.TimeoutExpired:
-                record.timed_out = True
-                if record.observation is not None:
-                    record.observation.cancel_requested('timeout')
-                if kill_job.active:
-                    kill_job.terminate()
-                else:
-                    _terminate_process_tree(process)
-                try:
-                    exit_code = process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    exit_code = process.wait(timeout=5)
-        finally:
-            cleanup_error = None
-            try:
-                with record.resource_lock:
-                    if os.name != "nt":
-                        _terminate_process_tree(process)
-                    kill_job.close()
-                    with record.stdin_lock:
-                        if process.stdin is not None:
-                            try:
-                                process.stdin.close()
-                            except OSError:
-                                pass
-                        record.stdin_closed = True
-                    drain_deadline = time.monotonic() + 2
-                    for reader in record.reader_threads:
-                        reader.join(timeout=max(0, drain_deadline - time.monotonic()))
-                    if any(reader.is_alive() for reader in record.reader_threads):
-                        record.output_drain_incomplete = True
-                        record.reader_stop.set()
-                        for reader in record.reader_threads:
-                            reader.join(timeout=1)
-                    # Readers own and close the pipes after draining. Terminating
-                    # the child tree prevents a detached child retaining a writer.
-                    for stream in (process.stdout, process.stderr):
-                        if stream is not None and not stream.closed:
-                            stream.close()
-                    handle = getattr(process, "_handle", None)
-                    if handle is not None:
-                        handle.Close()
-                    record.process = None
-                    record.kill_job = None
-                    record.reader_threads.clear()
-            except Exception as exc:
-                cleanup_error = type(exc).__name__
-                record.output_drain_incomplete = True
-                # One failed cleanup operation must not abandon the remaining
-                # pipes/readers/handle. Preserve the error in the final status.
-                record.reader_stop.set()
-                for reader in record.reader_threads:
-                    reader.join(timeout=1)
-                for stream in (process.stdin, process.stdout, process.stderr):
-                    if stream is not None:
-                        try:
-                            stream.close()
-                        except Exception:
-                            pass
-                record.stdin_closed = True
-                try:
-                    kill_job.close()
-                except Exception:
-                    pass
-                handle = getattr(process, "_handle", None)
-                if handle is not None:
-                    try:
-                        handle.Close()
-                    except Exception:
-                        pass
-                record.process = None
-                record.kill_job = None
-                record.reader_threads.clear()
-            self._process_slots.release(slot_token)
-            observed_code = exit_code if exit_code is not None else process.returncode
-            if record.observation is not None:
-                record.observation.finished({
-                    'exit_code': observed_code, 'timeout': record.timed_out,
-                    'cancel_requested': record.stop_requested,
-                    'resources_released': cleanup_error is None,
-                    'output_drain_incomplete': record.output_drain_incomplete,
-                    'stdout_bytes_total': record.stdout_total, 'stderr_bytes_total': record.stderr_total,
-                })
-            with record.lock:
-                record.exit_code = observed_code
-                record.ended_epoch = time.time()
-                record.resources_released = cleanup_error is None
-                record.resource_cleanup_error = cleanup_error
-                callback = record.completion_callback
-                record.completion_callback = None
-                record.finished.set()
-            if callback is not None:
-                try:
-                    callback()
-                except Exception as exc:
-                    self._record_audit_safely(tool="agent_finalize", relative_path=record.cwd,
-                        success=False, duration_ms=0, error_type=type(exc).__name__)
-            with self._process_lock:
-                self._prune_process_history_locked()
-
     def start_process(
         self,
         command: str,
@@ -3837,13 +3470,22 @@ class TianChengService:
         cwd: str = ".",
         max_runtime_seconds: int = 3600,
         output_limit_bytes: int = DEFAULT_MANAGED_OUTPUT_BYTES,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         if self.execution_sink is not None and CURRENT_OPERATION.get() is None:
             return self.audited('start_process', cwd, lambda: self.start_process(
-                command, args, cwd, max_runtime_seconds, output_limit_bytes))
+                command, args, cwd, max_runtime_seconds, output_limit_bytes,idempotency_key))
         key, _arguments, working_directory, prepared = self._validated_exec_request(
             command, args, cwd
         )
+        fingerprint = hashlib.sha256(json.dumps([key,prepared,str(working_directory),
+            max_runtime_seconds,output_limit_bytes],sort_keys=True).encode()).hexdigest()
+        if idempotency_key is not None:
+            if self.runtime_store is None:
+                raise ValueError('Durable process idempotency requires enabled runtime persistence')
+            previous=self.runtime_store.lookup_intent(idempotency_key,'process_start',fingerprint)
+            if previous is not None:
+                return {**self.process_status(previous),'reused':True}
         return self._start_managed_process_prepared(
             key,
             prepared,
@@ -3851,14 +3493,25 @@ class TianChengService:
             max_runtime_seconds=max_runtime_seconds,
             output_limit_bytes=output_limit_bytes,
             include_passthrough_env=True,
+            durable_key=idempotency_key,
+            durable_fingerprint=fingerprint,
         )
 
+    def _persist_process(self, record: _ManagedProcess) -> None:
+        self._runtime_try(lambda: self._save_runtime_process(record, force=True))
+
+    def _report_process_callback_error(self, record: _ManagedProcess, exc: BaseException) -> None:
+        self._record_audit_safely(tool="agent_finalize", relative_path=record.cwd,
+            success=False, duration_ms=0, error_type=type(exc).__name__)
+
     def _start_managed_process_prepared(self, *args, **kwargs) -> dict[str, Any]:
-        token = self._process_slots.reserve(MAX_MANAGED_PROCESSES)
+        token = self.processes.reserve()
         try:
-            return self._spawn_managed_process_prepared(*args, slot_token=token, **kwargs)
+            result = self._spawn_managed_process_prepared(*args, slot_token=token, **kwargs)
+            if result.get('reused'):self.processes.release(token)
+            return result
         except BaseException:
-            self._process_slots.release(token)
+            self.processes.release(token)
             raise
 
     def _spawn_managed_process_prepared(
@@ -3871,9 +3524,9 @@ class TianChengService:
         output_limit_bytes: int,
         include_passthrough_env: bool = True,
         profile_credential_env: str | None = None,
-        allow_user_credential_fallback: bool = False,
+        agent_profile: str | None = None,
         environment_overrides: Mapping[str, str] | None = None,
-        codex_home: str | None = None,
+        runtime_home: str | None = None,
         stdin_enabled: bool = True,
         policy_root: Path | None = None,
         owner: str = "process",
@@ -3882,7 +3535,79 @@ class TianChengService:
         agent_launch_context: Mapping[str, Any] | None = None,
         windows_home_preflight_policy: str = "none",
         execution_observer: AgentObserver | None = None,
+        durable_key: str | None = None,
+        durable_fingerprint: str | None = None,
     ) -> dict[str, Any]:
+        registered_prefix = self._checked_launch_prefix(command_key, prepared, owner)
+        working_directory = self._launch_working_directory(
+            command_key, prepared, registered_prefix, working_directory, owner, policy_root)
+        runtime = _bounded_int(
+            max_runtime_seconds,
+            minimum=1,
+            maximum=86_400,
+            label="max_runtime_seconds",
+        )
+        output_limit = _bounded_int(
+            output_limit_bytes,
+            minimum=4096,
+            maximum=MAX_MANAGED_OUTPUT_BYTES,
+            label="output_limit_bytes",
+        )
+        rules = profile_rules_for_command(command_key)
+        if runtime_home is not None and rules.home_env_name is None:
+            raise PermissionError("This agent provider has no runtime home")
+        environment = self._execution_environment(
+            include_passthrough_env=include_passthrough_env,
+            profile_credential_env=profile_credential_env,
+            agent_profile=agent_profile,
+            overrides=environment_overrides,
+            runtime_home=(rules.home_env_name, runtime_home) if runtime_home is not None else None,
+            include_agent_proxy=owner == "agent_run" and agent_proxy,
+        )
+        cwd_label = self._managed_cwd_label(working_directory)
+        runtime_context = (
+            launch_metadata(
+                registered_prefix, environment, cwd=working_directory,
+                rules=rules, profile_home=runtime_home,
+            )
+            if owner == "agent_run" else None
+        )
+        process_id = uuid.uuid4().hex
+        record_launch = self._launch_recorder(runtime_context, cwd_label)
+        if runtime_context is not None:
+            runtime_context.update(agent_launch_context or {})
+            runtime_context["launch_id"] = process_id
+            if rules.home_env_name is not None:
+                runtime_home_preflight(runtime_context, windows_home_preflight_policy,
+                                       runtime_home, rules, record_launch)
+        record_launch("prepared")
+        self._check_cancelled()
+        runtime_authority=self._runtime_scope(cwd_label,operation='process_output',
+            target=working_directory,command=command_key,descendants=False)
+        if self.runtime_store is not None and owner=='process':
+            intent=self._runtime_process_intent(process_id,command_key,cwd_label,runtime,
+                authority=runtime_authority)
+            previous=self.runtime_store.reserve_task('process',process_id,intent,durable_key,durable_fingerprint)
+            if previous is not None:
+                return {**self.process_status(previous),'reused':True}
+        record = self.processes.launch(Launch(
+            process_id=process_id, command_key=command_key, argv=prepared,
+            cwd=working_directory, cwd_label=cwd_label, environment=environment,
+            output_limit=output_limit, max_runtime_seconds=runtime, owner=owner,
+            stdin_enabled=stdin_enabled,
+            prepare=lambda record: self._prepare_launched_record(
+                record, runtime_authority, execution_observer),
+            spawn_failed=lambda exc: self._launch_failed(owner, process_id, exc, record_launch),
+            setup_failed=lambda exc: self._launch_failed(owner, process_id, exc, None),
+        ), slot_token)
+        record_launch("spawned")
+        if owner=='process':self._runtime_try(lambda:self._save_runtime_process(record,force=True))
+        result = process_status(record)
+        if runtime_context is not None:
+            result["runtime_context"] = runtime_context
+        return result
+
+    def _checked_launch_prefix(self, command_key: str, prepared: list[str], owner: str) -> list[str]:
         if not self.allow_exec:
             raise execution_denied(
                 "EXEC_DISABLED",
@@ -3908,6 +3633,12 @@ class TianChengService:
             )
         ):
             raise PermissionError("Prepared command does not match its registered executable")
+        return registered_prefix
+
+    def _launch_working_directory(
+        self, command_key: str, prepared: list[str], registered_prefix: list[str],
+        working_directory: Path, owner: str, policy_root: Path | None,
+    ) -> Path:
         if not isinstance(working_directory, Path):
             raise TypeError("working_directory must be a Path")
         if owner != "agent_run":
@@ -3923,49 +3654,21 @@ class TianChengService:
             containing_jail = (
                 self.jail if policy_root is None else WorkspaceJail(policy_root, create=False)
             )
-            working_directory = containing_jail.resolve(
+            return containing_jail.resolve(
                 containing_jail.relative(working_directory), must_exist=True, expect="directory"
             )
-        else:
-            working_directory = self._execution_working_directory(working_directory)
-        runtime = _bounded_int(
-            max_runtime_seconds,
-            minimum=1,
-            maximum=86_400,
-            label="max_runtime_seconds",
-        )
-        output_limit = _bounded_int(
-            output_limit_bytes,
-            minimum=4096,
-            maximum=MAX_MANAGED_OUTPUT_BYTES,
-            label="output_limit_bytes",
-        )
-        environment = self._execution_environment(
-            include_passthrough_env=include_passthrough_env,
-            profile_credential_env=profile_credential_env,
-            allow_user_credential_fallback=allow_user_credential_fallback,
-            overrides=environment_overrides,
-            codex_home=codex_home,
-            include_agent_proxy=owner == "agent_run" and agent_proxy,
-        )
-        runtime_context = (
-            launch_metadata(
-                registered_prefix, environment, cwd=working_directory,
-                command_key=command_key, profile_home=codex_home,
-            )
-            if owner == "agent_run" else None
-        )
-        process_id = uuid.uuid4().hex
+        return self._execution_working_directory(working_directory)
+
+    def _launch_recorder(
+        self, runtime_context: dict[str, Any] | None, cwd_label: str,
+    ) -> Callable[..., None]:
         launch_started = time.perf_counter()
-        if runtime_context is not None:
-            runtime_context.update(agent_launch_context or {})
-            runtime_context["launch_id"] = process_id
 
         def record_launch(state: str, error_type: str | None = None) -> None:
             if runtime_context is not None:
                 self._record_audit_safely(
                     tool="agent_launch",
-                    relative_path=self._managed_cwd_label(working_directory),
+                    relative_path=cwd_label,
                     success=state not in {"spawn_failed", "preflight_blocked"},
                     duration_ms=(time.perf_counter() - launch_started) * 1000,
                     state=state,
@@ -3973,168 +3676,52 @@ class TianChengService:
                     runtime_context=runtime_context,
                 )
 
-        if runtime_context is not None and command_key == "codex":
-            runtime_context["windows_home_preflight_policy"] = windows_home_preflight_policy
-            if windows_home_preflight_policy == "none":
-                preflight = "not_requested"
-            elif os.name != "nt":
-                preflight = "not_applicable"
-            else:
-                # The policy comes from the registered profile, never run options.
-                assert codex_home is not None
-                preflight = inspect_windows_codex_home(Path(codex_home))
-            runtime_context["windows_home_preflight"] = preflight
-            if preflight not in {"not_requested", "not_applicable", "not_verified"}:
-                record_launch("preflight_blocked", "PermissionError")
-                raise PermissionError(
-                    f"Independent Codex home launch blocked: {preflight}. "
-                    "Host review is required; automatic sandbox setup was not started."
-                )
-        record_launch("prepared")
-        self._check_cancelled()
-        try:
-            process = subprocess.Popen(
-                prepared,
-                cwd=str(working_directory),
-                env=environment,
-                # Agent adapters pass the complete prompt as an argument.  Giving
-                # Codex/Claude an open pipe here makes them wait forever for
-                # additional stdin instead of starting the request.  General
-                # command sessions keep the pipe so process_input still works.
-                stdin=subprocess.PIPE if stdin_enabled else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                shell=False,
-                creationflags=_CREATE_NO_WINDOW,
-                start_new_session=os.name != "nt",
-            )
-        except OSError as exc:
+        return record_launch
+
+    def _prepare_launched_record(
+        self, record: _ManagedProcess, runtime_authority: Any,
+        execution_observer: AgentObserver | None,
+    ) -> None:
+        record.runtime_authority=runtime_authority
+        if record.owner=='process' and self.runtime_store is not None:
+            record.persistence_callback=lambda:self._runtime_try(lambda:self._save_runtime_process(record))
+        parent = execution_observer.context if execution_observer is not None else CURRENT_OPERATION.get()
+        if self.execution_sink is not None and parent is not None:
+            try:
+                record.observation = ProcessObserver(self.execution_sink, parent,
+                    process_id=record.process_id, owner=record.owner, program=record.command,
+                    provider=execution_observer.provider if execution_observer is not None else None)
+                record.observation.started()
+            except Exception as exc:
+                self.execution_sink.store.note_failure(type(exc).__name__)
+        if execution_observer is not None:
+            execution_observer.started()
+
+    def _launch_failed(
+        self, owner: str, process_id: str, exc: BaseException,
+        record_launch: Callable[..., None] | None,
+    ) -> None:
+        if owner=='process':self._runtime_launch_failed('process',process_id,type(exc).__name__)
+        if record_launch is not None:
             record_launch("spawn_failed", type(exc).__name__)
-            raise
-        kill_job = None
-        record = None
-        try:
-            kill_job = _WindowsKillJob(process)
-            record = _ManagedProcess(process_id, command_key,
-                self._managed_cwd_label(working_directory), process, kill_job,
-                output_limit, runtime, owner)
-            parent = execution_observer.context if execution_observer is not None else CURRENT_OPERATION.get()
-            if self.execution_sink is not None and parent is not None:
-                try:
-                    record.observation = ProcessObserver(self.execution_sink, parent,
-                        process_id=process_id, owner=owner, program=command_key,
-                        provider=execution_observer.provider if execution_observer is not None else None)
-                    record.observation.started()
-                except Exception as exc:
-                    self.execution_sink.store.note_failure(type(exc).__name__)
-            if execution_observer is not None:
-                execution_observer.started()
-            assert process.stdout is not None and process.stderr is not None
-            record.reader_threads = [
-                threading.Thread(target=_drain_managed_stream,
-                    args=(process.stdout, record, "stdout"), daemon=True),
-                threading.Thread(target=_drain_managed_stream,
-                    args=(process.stderr, record, "stderr"), daemon=True),
-            ]
-            with self._process_lock:
-                if self._process_closing:
-                    raise RuntimeError("Managed process runtime is shutting down")
-                self._processes[process_id] = record
-            for reader in record.reader_threads:
-                reader.start()
-            threading.Thread(target=self._watch_managed_process,
-                args=(record, slot_token), daemon=True).start()
-        except BaseException:
-            if kill_job is not None and kill_job.active:
-                kill_job.terminate()
-            else:
-                _terminate_process_tree(process)
-            process.wait(timeout=5)
-            if kill_job is not None:
-                kill_job.close()
-            if record is not None:
-                for reader in record.reader_threads:
-                    if reader.ident is not None:
-                        reader.join(timeout=5)
-            for stream in (process.stdin, process.stdout, process.stderr):
-                if stream is not None:
-                    stream.close()
-            handle = getattr(process, "_handle", None)
-            if handle is not None:
-                handle.Close()
-            with self._process_lock:
-                self._processes.pop(process_id, None)
-            if record is not None and record.observation is not None:
-                record.observation.finished({'exit_code': process.returncode,
-                    'cancel_requested': True, 'resources_released': True,
-                    'reason_code': 'launch_setup_failed'})
-            raise
-        record_launch("spawned")
-        result = self._managed_process_status(record)
-        if runtime_context is not None:
-            result["runtime_context"] = runtime_context
-        return result
-
-    def _prune_process_history_locked(self) -> None:
-        now = time.time()
-        history = sorted((record for record in self._processes.values()
-            if record.owner == "process" and record.ended_epoch is not None),
-            key=lambda record: record.ended_epoch)
-        total_bytes = sum(len(record.stdout) + len(record.stderr) for record in history)
-        count = len(history)
-        for record in history:
-            if (now - record.ended_epoch < PROCESS_HISTORY_SECONDS
-                    and count <= MAX_PROCESS_HISTORY and total_bytes <= MAX_PROCESS_HISTORY_BYTES):
-                break
-            self._processes.pop(record.process_id, None)
-            self._expired_processes[record.process_id] = now
-            count -= 1
-            total_bytes -= len(record.stdout) + len(record.stderr)
-        self._expired_processes = {
-            key: epoch for key, epoch in list(self._expired_processes.items())[-MAX_PROCESS_HISTORY * 2:]
-            if now - epoch < PROCESS_HISTORY_SECONDS
-        }
-
-    def _get_managed_process(self, process_id: str) -> _ManagedProcess:
-        if not isinstance(process_id, str) or not re.fullmatch(r"[0-9a-f]{32}", process_id):
-            raise ValueError("process_id is invalid")
-        with self._process_lock:
-            self._prune_process_history_locked()
-            record = self._processes.get(process_id)
-            expired = process_id in self._expired_processes
-        if record is None:
-            raise FileNotFoundError("Managed process history expired" if expired
-                else "Managed process was not found in this MCP session")
-        return record
-
-    def _get_public_process(self, process_id: str) -> _ManagedProcess:
-        with self._process_lock:
-            retired_agent = process_id in self._agent_process_history
-        if retired_agent:
-            raise PermissionError("Agent run processes are controlled through agent_run (inspect, events, or cancel)")
-        record = self._get_managed_process(process_id)
-        if record.owner == "agent_run":
-            raise PermissionError(
-                "Agent run processes are controlled through agent_run "
-                "(inspect, events, or cancel)"
-            )
-        return record
 
     def process_status(self, process_id: str) -> dict[str, Any]:
-        return self._managed_process_status(self._get_public_process(process_id))
-
-    def _process_status(self, process_id: str) -> dict[str, Any]:
-        with self._process_lock:
-            final = self._agent_process_history.get(process_id)
-        if final is not None:
-            return dict(final)
-        return self._managed_process_status(self._get_managed_process(process_id))
+        try:return process_status(self.processes.get_public(process_id))
+        except FileNotFoundError:
+            if self.runtime_store is None:raise
+            return self._runtime_process_status(process_id)
 
     def list_processes(self, include_exited: bool = True) -> dict[str, Any]:
-        with self._process_lock:
-            self._prune_process_history_locked()
-            records = [record for record in self._processes.values() if record.owner == "process"]
-        statuses = [self._managed_process_status(record) for record in records]
+        statuses = [process_status(record) for record in self.processes.public_records()]
+        truncated=False
+        if self.runtime_store is not None and include_exited:
+            page=self.runtime_store.list('process',limit=128)
+            known={s['process_id'] for s in statuses}
+            truncated=page['next_offset'] is not None
+            for saved in page['items']:
+                if saved['id'] not in known and saved['metadata'].get('owner')=='process':
+                    try:statuses.append(self._runtime_process_status(saved['id']))
+                    except PermissionError:continue
         if not include_exited:
             statuses = [status for status in statuses if status["running"]]
         statuses.sort(key=lambda item: item["started_at"], reverse=True)
@@ -4142,10 +3729,11 @@ class TianChengService:
             "processes": statuses,
             "count": len(statuses),
             "max_active_processes": MAX_MANAGED_PROCESSES,
-            "active_slots": self._process_slots.active_count,
+            "active_slots": self.processes.slots.active_count,
             "history_retention_seconds": PROCESS_HISTORY_SECONDS,
             "max_retained_processes": MAX_PROCESS_HISTORY,
             "max_retained_output_bytes": MAX_PROCESS_HISTORY_BYTES,
+            **({'truncated':truncated} if self.runtime_store is not None else {}),
         }
 
     def process_output(
@@ -4155,7 +3743,13 @@ class TianChengService:
         max_bytes: int = DEFAULT_COMMAND_OUTPUT_BYTES,
         after_bytes: int = 0,
     ) -> dict[str, Any]:
-        self._get_public_process(process_id)
+        try:self.processes.get_public(process_id)
+        except FileNotFoundError:
+            if self.runtime_store is None:raise
+            if stream not in {'stdout','stderr','both'}:raise ValueError('Invalid output stream')
+            maximum=_bounded_int(max_bytes,minimum=1,maximum=MAX_COMMAND_OUTPUT_BYTES,label='max_bytes')
+            after=_bounded_int(after_bytes,minimum=0,maximum=MAX_MANAGED_OUTPUT_BYTES*1024,label='after_bytes')
+            return self._runtime_process_output(process_id,stream,maximum,after)
         return self._process_output(process_id, stream, max_bytes, after_bytes)
 
     def _process_output(
@@ -4171,22 +3765,16 @@ class TianChengService:
             max_bytes, minimum=1, maximum=MAX_COMMAND_OUTPUT_BYTES, label="max_bytes"
         )
         after = _bounded_int(after_bytes, minimum=0, maximum=MAX_MANAGED_OUTPUT_BYTES * 1024, label="after_bytes")
-        record = self._get_managed_process(process_id)
-        return {
-            **self._managed_process_status(record),
-            **record.snapshot_output(stream, maximum, after),
-            "stream": stream,
-            "max_bytes": maximum,
-            "after_bytes": after,
-        }
+        return self.processes.output(process_id, stream, maximum, after)
 
     def process_input(
         self, process_id: str, input_text: str, close_stdin: bool = False
     ) -> dict[str, Any]:
-        record = self._get_public_process(process_id)
+        self._deny_historical_process_control(process_id)
+        record = self.processes.get_public(process_id)
         bytes_sent = record.send_input(input_text, close_stdin)
         return {
-            **self._managed_process_status(record),
+            **process_status(record),
             "bytes_sent": bytes_sent,
             "stdin_closed": record.stdin_closed,
         }
@@ -4244,26 +3832,29 @@ class TianChengService:
         resolved = scoped.resolve(relative, must_exist=True, expect="directory")
         return scoped.relative(resolved), str(root)
 
-    def _authorize_agent_codex_home(self, profile: AgentProfile) -> Path | None:
-        """Validate a profile-frozen Codex home without exposing it to callers."""
+    def _authorize_agent_runtime_home(self, profile: AgentProfile) -> Path | None:
+        """Validate a profile-frozen runtime home without exposing it to callers."""
 
-        raw = profile.codex_home
+        rules = profile_rules(profile.provider)
+        raw = rules.runtime_home(rules.options_of(profile))
         if raw is None:
             return None
-        if profile.provider != "codex":
-            raise ValueError("Only Codex agent profiles may declare codex_home")
+        field = rules.home_field
+        if rules.home_env_name is None:
+            raise ValueError(f"Agent provider {profile.provider} cannot declare a runtime home")
         if not isinstance(raw, str) or not raw or "\x00" in raw:
-            raise ValueError("Agent profile codex_home must be non-empty text")
+            raise ValueError(f"Agent profile {field} must be non-empty text")
         if not self._is_absolute_request(raw):
-            raise ValueError("Agent profile codex_home must be an absolute path")
+            raise ValueError(f"Agent profile {field} must be an absolute path")
         candidate = _canonical_target(raw)
         if candidate.parent == candidate:
-            raise PermissionError("Agent profile codex_home cannot be a filesystem root")
+            raise PermissionError(f"Agent profile {field} cannot be a filesystem root")
         if not candidate.is_dir():
-            raise FileNotFoundError("Agent profile codex_home must already exist")
+            raise FileNotFoundError(f"Agent profile {field} must already exist")
 
         project_root = Path(__file__).resolve().parents[2]
         protected = (project_root, self.audit_directory, self.access_policy_path.parent)
+        if self.runtime_store is not None: protected=(*protected,self.runtime_store.root)
         if self.execution_record_root is not None:
             protected = (*protected, self.execution_record_root)
         for reserved in protected:
@@ -4274,7 +3865,7 @@ class TianChengService:
                 or candidate in reserved_path.parents
             ):
                 raise PermissionError(
-                    "Agent profile codex_home cannot contain server code, policy, or logs"
+                    f"Agent profile {field} cannot contain server code, policy, or logs"
                 )
         for name in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
             value = os.environ.get(name)
@@ -4282,17 +3873,17 @@ class TianChengService:
                 continue
             system_path = Path(value).resolve(strict=False)
             if candidate == system_path or system_path in candidate.parents:
-                raise PermissionError("Agent profile codex_home cannot be a system directory")
+                raise PermissionError(f"Agent profile {field} cannot be a system directory")
         for part in candidate.parts:
             if part.casefold() in _SENSITIVE_COMPONENTS:
                 raise PermissionError(
-                    "Agent profile codex_home contains a forbidden sensitive path component"
+                    f"Agent profile {field} contains a forbidden sensitive path component"
                 )
 
         decision = self.access_policy.authorize(candidate, "write")
         if decision.requires_approval:
             raise PermissionError(
-                "Agent profile codex_home requires a no-approval writable access-policy rule"
+                f"Agent profile {field} requires a no-approval writable access-policy rule"
             )
         containing_jail = (
             self.jail
@@ -4319,26 +3910,27 @@ class TianChengService:
         scoped = WorkspaceJail(root, create=False)
         return scoped.resolve(session.cwd, must_exist=True, expect="directory")
 
-    def _authorize_claude_command_session(
+    def _authorize_host_shell_session(
         self, session: AgentSessionState, profile: AgentProfile
     ) -> None:
         """Authorize the host-level shell capability at creation and each run."""
 
-        if session.claude_command_mode != profile.claude_command_mode:
-            raise PermissionError("Claude command profile changed; create a new session")
-        if session.claude_command_mode == "off":
+        rules = profile_rules(session.provider)
+        if session.profile_options != rules.session_options(profile):
+            raise PermissionError(f"{rules.host_shell_label} profile changed; create a new session")
+        if not rules.host_shell(session.profile_options, session.sandbox):
             return
-        if session.provider != "claude-code" or session.sandbox != "workspace-write":
-            raise PermissionError("Claude trusted-shell requires workspace-write")
+        if session.sandbox != "workspace-write":
+            raise PermissionError(f"{rules.host_shell_label} requires workspace-write")
         if not self.allow_exec:
-            raise PermissionError("Claude trusted-shell requires host command execution")
+            raise PermissionError(f"{rules.host_shell_label} requires host command execution")
         if session.policy_root is not None:
             cwd = self._agent_working_directory(session)
             decision = self.access_policy.authorize(cwd, "exec")
             if decision.requires_approval or str(decision.rule_path) != session.policy_root:
                 raise PermissionError("Agent working directory no longer allows exec")
 
-    def _resolve_codex_option_path(
+    def _resolve_agent_option_path(
         self,
         session: AgentSessionState,
         raw_path: str,
@@ -4347,7 +3939,7 @@ class TianChengService:
         must_exist: bool,
         expect: str,
     ) -> str:
-        """Resolve one Codex CLI path through the same static policy boundary."""
+        """Resolve one path-valued Agent option through the same static policy boundary."""
 
         working_directory = self._agent_working_directory(session)
         requested = (
@@ -4358,17 +3950,17 @@ class TianChengService:
         decision = self.access_policy.authorize(str(requested), operation)
         if decision.requires_approval:
             raise PermissionError(
-                "Codex option path requires explicit external approval"
+                "Agent option path requires explicit external approval"
             )
         root = decision.rule_path
         if root is None:
-            raise PermissionError("Codex option path is not covered by access policy")
+            raise PermissionError("Agent option path is not covered by access policy")
         scoped = self.jail if root == self.jail.root else WorkspaceJail(root, create=False)
         try:
             relative = decision.path.relative_to(root).as_posix() or "."
         except ValueError as exc:
             raise WorkspaceSecurityError(
-                "Codex option path escaped its authorized root"
+                "Agent option path escaped its authorized root"
             ) from exc
         return str(
             scoped.resolve(
@@ -4378,161 +3970,46 @@ class TianChengService:
             )
         )
 
-    def _prepare_codex_options(
+    def _prepare_agent_options(
         self,
         session: AgentSessionState,
         options: Mapping[str, Any] | None,
     ) -> dict[str, Any]:
-        normalized = normalize_codex_options(options)
-        if session.provider != "codex":
-            if normalized:
-                raise NotImplementedError(
-                    "Provider-specific Codex options require a Codex profile"
-                )
-            return {}
+        """Validate options for the session's provider; every path goes through policy."""
+
+        rules = run_options(session.provider)
+        normalized = rules.normalize(options)
         prepared = dict(normalized)
-        prepared["images"] = tuple(
-            self._resolve_codex_option_path(
-                session,
-                path,
-                operation="read",
-                must_exist=True,
-                expect="file",
-            )
-            for path in normalized.get("images", ())
-        )
-        prepared["add_dirs"] = tuple(
-            self._resolve_codex_option_path(
-                session,
-                path,
-                operation="write",
-                must_exist=True,
-                expect="directory",
-            )
-            for path in normalized.get("add_dirs", ())
-        )
-        if "output_schema" in normalized:
-            prepared["output_schema"] = self._resolve_codex_option_path(
-                session,
-                normalized["output_schema"],
-                operation="read",
-                must_exist=True,
-                expect="file",
-            )
-        if "output_last_message" in normalized:
-            prepared["output_last_message"] = self._resolve_codex_option_path(
-                session,
-                normalized["output_last_message"],
-                operation="write",
-                must_exist=False,
-                expect="file",
-            )
+        for key, rule in rules.path_options.items():
+            def resolve(path: str, rule=rule) -> str:
+                return self._resolve_agent_option_path(
+                    session, path, operation=rule.operation,
+                    must_exist=rule.must_exist, expect=rule.expect)
+            if rule.many:
+                prepared[key] = tuple(resolve(path) for path in normalized.get(key, ()))
+            elif key in normalized:
+                prepared[key] = resolve(normalized[key])
         return prepared
 
     def agent_session_create(
         self,
-        profile: str = "codex-default",
+        profile: str = default_profile(),
         cwd: str = ".",
         sandbox: str = "workspace-write",
-        codex_defaults: Mapping[str, Any] | None = None,
+        options: Mapping[str, Any] | None = None,
         use_proxy: bool = False,
     ) -> dict[str, Any]:
-        selected = self.agent_profiles.get(profile)
-        self.agent_profiles.require_capability(selected, "create")
-        selected.validate_sandbox(sandbox)
-        stored_cwd, policy_root = self._authorize_agent_cwd(cwd, sandbox)
-        self._authorize_agent_codex_home(selected)
-        normalized_defaults = normalize_codex_options(codex_defaults)
-        if any(key.startswith("review_") for key in normalized_defaults):
-            raise ValueError("review options are per-run and cannot be session defaults")
-        session = AgentSessionState(
-            session_id=new_session_id(),
-            profile=selected.name,
-            cwd=stored_cwd,
-            sandbox=sandbox,
-            claude_command_mode=selected.claude_command_mode,
-            proxy_enabled=self._session_proxy_enabled(use_proxy),
-            provider=selected.provider,
-            runtime_home_isolated=selected.codex_home is not None,
-            policy_root=policy_root,
-            codex_defaults=normalized_defaults,
-        )
-        self._prepare_codex_options(session, session.codex_defaults)
-        self._authorize_claude_command_session(session, selected)
-        with self._agent_lock:
-            if len(self._agent_sessions) >= MAX_AGENT_SESSIONS:
-                raise RuntimeError(
-                    f"At most {MAX_AGENT_SESSIONS} agent sessions may exist per MCP process"
-                )
-            self._agent_sessions[session.session_id] = session
-        return self._agent_session_payload(session)
+        return self.agent_sessions.agent_session_create(profile, cwd, sandbox, options, use_proxy)
 
     def agent_session_attach(
         self,
         conversation_ref: str,
-        profile: str = "codex-default",
+        profile: str = default_profile(),
         sandbox: str = "workspace-write",
-        codex_defaults: Mapping[str, Any] | None = None,
+        options: Mapping[str, Any] | None = None,
         use_proxy: bool = False,
     ) -> dict[str, Any]:
-        catalog = self._require_agent_catalog()
-        selected = self.agent_profiles.get(profile)
-        self.agent_profiles.require_capability(selected, "attach")
-        selected.validate_sandbox(sandbox)
-        self._authorize_agent_codex_home(selected)
-        normalized_defaults = normalize_codex_options(codex_defaults)
-        if any(key.startswith("review_") for key in normalized_defaults):
-            raise ValueError("review options are per-run and cannot be session defaults")
-        record = catalog.authorize_attachment(
-            self.agent_source_policy, conversation_ref
-        )
-        if record["provider"] != selected.provider:
-            raise ValueError(
-                "Agent conversation provider does not match the selected profile"
-            )
-        # Resume where the conversation actually ran: inside the workspace, or
-        # inside a directory the access policy now covers.  Anything else stays
-        # visible as metadata but cannot be attached.
-        raw_cwd = record.get("cwd_absolute")
-        if isinstance(raw_cwd, str) and raw_cwd:
-            request_cwd = raw_cwd
-        elif isinstance(record.get("cwd"), str):
-            request_cwd = str(record["cwd"])
-        else:
-            raise PermissionError(
-                "Agent conversation working directory is unavailable"
-            )
-        try:
-            stored_cwd, policy_root = self._authorize_agent_cwd(request_cwd, sandbox)
-        except (PermissionError, WorkspaceSecurityError, FileNotFoundError) as exc:
-            raise PermissionError(
-                "Agent conversation working directory is not covered by the "
-                "workspace or any enabled access-policy rule"
-            ) from exc
-        session = AgentSessionState(
-            session_id=new_session_id(),
-            profile=selected.name,
-            cwd=stored_cwd,
-            policy_root=policy_root,
-            sandbox=sandbox,
-            claude_command_mode=selected.claude_command_mode,
-            proxy_enabled=self._session_proxy_enabled(use_proxy),
-            provider=selected.provider,
-            runtime_home_isolated=selected.codex_home is not None,
-            native_session_id=str(record["native_session_id"]),
-            conversation_ref=str(record["conversation_ref"]),
-            source_id=str(record["source_id"]),
-            codex_defaults=normalized_defaults,
-        )
-        self._prepare_codex_options(session, session.codex_defaults)
-        self._authorize_claude_command_session(session, selected)
-        with self._agent_lock:
-            if len(self._agent_sessions) >= MAX_AGENT_SESSIONS:
-                raise RuntimeError(
-                    f"At most {MAX_AGENT_SESSIONS} agent sessions may exist per MCP process"
-                )
-            self._agent_sessions[session.session_id] = session
-        return self._agent_session_payload(session)
+        return self.agent_sessions.agent_session_attach(conversation_ref, profile, sandbox, options, use_proxy)
 
     def _session_proxy_enabled(self, requested: bool) -> bool:
         if self.agent_proxy_mode == "always":
@@ -4545,289 +4022,49 @@ class TianChengService:
 
     @staticmethod
     def _agent_session_payload(session: AgentSessionState) -> dict[str, Any]:
-        active = sum(
-            1
-            for run in session.runs.values()
-            if run.state in {"queued", "running"}
-        )
-        return {
-            "session_id": session.session_id,
-            "provider": session.provider,
-            "profile": session.profile,
-            "runtime_home_isolated": session.runtime_home_isolated,
-            "cwd": session.cwd,
-            # None means the workspace; otherwise the whitelisted rule root the
-            # cwd is relative to, so the caller can tell where work lands.
-            "cwd_policy_root": session.policy_root,
-            "cwd_scope": "workspace" if session.policy_root is None else "access-policy",
-            "sandbox": session.sandbox,
-            "claude_command_mode": session.claude_command_mode,
-            "claude_command_scope": (
-                "host-user" if session.claude_command_mode == "trusted-shell" else "none"
-            ),
-            "proxy_enabled": session.proxy_enabled,
-            "native_session_id": session.native_session_id,
-            "origin": "catalog" if session.conversation_ref else "new",
-            "conversation_ref": session.conversation_ref,
-            "source_id": session.source_id,
-            "codex_defaults": summarize_codex_options(session.codex_defaults),
-            "closed": session.closed,
-            "run_count": len(session.runs),
-            "active_run_count": active,
-            "created_at": _iso_timestamp(session.created_epoch),
-        }
+        return AgentSessions.agent_session_payload(session)
 
     def _get_agent_session(self, session_id: str) -> AgentSessionState:
-        if not isinstance(session_id, str) or not re.fullmatch(r"sess_[0-9a-f]{32}", session_id):
-            raise ValueError("session_id is invalid")
-        with self._agent_lock:
-            session = self._agent_sessions.get(session_id)
-        if session is None:
-            raise FileNotFoundError("Agent session was not found in this MCP session")
-        return session
+        return self.agent_sessions.get_agent_session(session_id)
+
+    def _evict_agent_session_cache_locked(self) -> int:
+        return self.agent_sessions.evict_agent_session_cache_locked()
 
     def agent_session_list(self) -> dict[str, Any]:
-        with self._agent_lock:
-            sessions = list(self._agent_sessions.values())
-        sessions.sort(key=lambda item: item.created_epoch, reverse=True)
-        return {"sessions": [self._agent_session_payload(item) for item in sessions], "count": len(sessions)}
+        return self.agent_sessions.agent_session_list()
 
     def agent_session_inspect(self, session_id: str) -> dict[str, Any]:
-        return self._agent_session_payload(self._get_agent_session(session_id))
+        return self.agent_sessions.agent_session_inspect(session_id)
 
     def agent_session_close(self, session_id: str) -> dict[str, Any]:
-        session = self._get_agent_session(session_id)
-        with session.lock:
-            with self._agent_lock:
-                session.closed = True
-                runs = list(session.runs.values())
-        for run in runs:
-            self._refresh_agent_run(session, run)
-            if run.state in {"queued", "running"}:
-                run.cancelled = True
-                run.terminal_override = "cancelled"
-                try:
-                    self._stop_process(run.process_id, force=True)
-                except (FileNotFoundError, RuntimeError):
-                    pass
-                self._refresh_agent_run(session, run)
-        return self._agent_session_payload(session)
+        return self.agent_sessions.agent_session_close(session_id)
 
     def agent_run_start(
         self,
         session_id: str,
         prompt: str,
-        codex_options: Mapping[str, Any] | None = None,
-        codex_action: str = "continue",
+        options: Mapping[str, Any] | None = None,
+        run_action: str = "continue",
         max_runtime_seconds: int | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        if self.execution_sink is not None and CURRENT_OPERATION.get() is None:
-            return self.audited('agent_run_start', None, lambda: self.agent_run_start(
-                session_id, prompt, codex_options, codex_action, max_runtime_seconds))
-        session = self._get_agent_session(session_id)
-        with session.lock:
-            return self._agent_run_start_locked(
-                session, prompt, codex_options, codex_action, max_runtime_seconds
-            )
+        return self.agent_run_starter.agent_run_start(session_id, prompt, options, run_action, max_runtime_seconds, idempotency_key)
 
     def _agent_run_start_locked(
         self,
         session: AgentSessionState,
         prompt: str,
-        codex_options: Mapping[str, Any] | None = None,
-        codex_action: str = "continue",
+        options: Mapping[str, Any] | None = None,
+        run_action: str = "continue",
         max_runtime_seconds: int | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        if session.closed:
-            raise PermissionError("Agent session is closed")
-        profile = self.agent_profiles.get(session.profile)
-        adapter = self.agent_profiles.adapter_for_profile(profile)
-        if profile.provider != session.provider or adapter.provider != session.provider:
-            raise RuntimeError("Agent session provider binding does not match its profile")
-        if codex_action not in {"continue", "fork", "review"}:
-            raise ValueError("codex_action must be continue, fork, or review")
-        if session.provider != "codex" and codex_action != "continue":
-            raise NotImplementedError("Codex actions require a Codex profile")
-        if session.provider == "pi" and session.runs:
-            raise NotImplementedError("Pi session continuation is not available yet")
-        effective_max_runtime_seconds = _bounded_int(
-            profile.max_runtime_seconds
-            if max_runtime_seconds is None
-            else max_runtime_seconds,
-            minimum=1,
-            maximum=MAX_AGENT_RUNTIME_SECONDS,
-            label="max_runtime_seconds",
-        )
-        with self._agent_lock:
-            existing_runs = list(session.runs.values())
-        for existing in existing_runs:
-            if existing.state in {"queued", "running"}:
-                self._refresh_agent_run(session, existing)
-        with self._agent_lock:
-            active = [run for run in session.runs.values() if run.state in {"queued", "running"}]
-            if active:
-                raise RuntimeError("Only one active run is allowed per agent session")
-            if len(session.runs) >= MAX_AGENT_RUNS_PER_SESSION:
-                raise RuntimeError(
-                    f"At most {MAX_AGENT_RUNS_PER_SESSION} runs may exist per agent session"
-                )
-        if session.conversation_ref is not None:
-            self._reauthorize_attached_session(session)
-        working_directory = self._agent_working_directory(session)
-        self._authorize_claude_command_session(session, profile)
-        codex_home = self._authorize_agent_codex_home(profile)
-        effective_codex_options = merge_codex_options(
-            session.codex_defaults,
-            codex_options,
-        )
-        prepared_codex_options = self._prepare_codex_options(
-            session,
-            effective_codex_options,
-        )
-        prefix = self._agent_only_commands.get(profile.command) or self._exec_commands.get(
-            profile.command
-        )
-        if not prefix:
-            raise RuntimeError(f"{adapter.display_name} executable is not available")
-        if session.provider == "pi":
-            # Recheck both path and contents before every run.
-            current = self._discover_agent_only_commands().get("pi")
-            if (current != prefix or self._pi_cli_digest is None or
-                hashlib.sha256(Path(prefix[-1]).read_bytes()).digest() != self._pi_cli_digest):
-                raise RuntimeError("Pi CLI entry changed since service startup")
-        manual_approval = bool(prepared_codex_options.get("manual_approval"))
-        if manual_approval:
-            if session.provider != "codex" or codex_action != "continue":
-                raise ValueError("Manual approval requires a Codex continue run")
-            env = self._execution_environment(include_passthrough_env=False)
-            native_home = Path(codex_home or env.get("CODEX_HOME") or (Path(env.get("USERPROFILE") or str(Path.home())) / ".codex"))
-            parser = ManualApprovalParser(
-                prompt=prompt, cwd=str(working_directory), sandbox=session.sandbox,
-                config=load_manual_profile(native_home, profile.provider_profile),
-                options=prepared_codex_options, native_id=session.native_session_id,
-            )
-            command = [*prefix, "app-server"]
-        else:
-            parser = adapter.new_parser()
-            command = self.agent_profiles.build_command(
-                profile,
-                prefix,
-                prompt=prompt,
-                cwd=str(working_directory),
-                sandbox=session.sandbox,
-                native_session_id=session.native_session_id,
-                invocation_options=prepared_codex_options,
-                action=codex_action,
-            )
-        if command[: len(prefix)] != prefix or len(command) <= len(prefix):
-            raise RuntimeError("Agent adapter returned an invalid executable prefix")
-        run_id = new_run_id()
-        observation = None
-        if self.execution_sink is not None and CURRENT_OPERATION.get() is not None:
-            try:
-                observation = AgentObserver(self.execution_sink, CURRENT_OPERATION.get(),
-                    session_id=session.session_id, run_id=run_id, provider=session.provider)
-                observation.validated()
-                parser.source_observer = observation.source
-                if isinstance(parser, ManualApprovalParser):
-                    parser.approval_observer = observation.approval
-            except Exception as exc:
-                self.execution_sink.store.note_failure(type(exc).__name__)
-        try:
-            started = self._start_managed_process_prepared(
-                profile.command,
-                command,
-                working_directory,
-                max_runtime_seconds=effective_max_runtime_seconds,
-                output_limit_bytes=profile.max_output_bytes,
-                include_passthrough_env=False,
-                profile_credential_env=profile.credential_env,
-                allow_user_credential_fallback=session.provider == "pi",
-                environment_overrides=(
-                    {"AWZ_ROUTE": str(prepared_codex_options["route"])}
-                    if "route" in prepared_codex_options
-                    else None
-                ),
-                codex_home=str(codex_home) if codex_home is not None else None,
-                windows_home_preflight_policy=profile.windows_home_preflight,
-                stdin_enabled=manual_approval,
-                policy_root=(
-                    None if session.policy_root is None else Path(session.policy_root)
-                ),
-                owner="agent_run",
-                agent_proxy=session.proxy_enabled,
-                agent_launch_context={
-                    "profile": session.profile,
-                    "claude_command_mode": session.claude_command_mode,
-                    "requested_sandbox": session.sandbox,
-                    "requested_approval_policy": prepared_codex_options.get("ask_for_approval"),
-                    "requested_auto_review": bool(prepared_codex_options.get("approve_for_me")),
-                    "resolved_approval_policy": "not_observed",
-                    "requested_additional_write_roots": list(prepared_codex_options.get("add_dirs", ())),
-                    "resolved_sandbox_policy": "not_observed",
-                },
-                execution_observer=observation,
-            )
-        except BaseException as exc:
-            if observation is not None:
-                observation.launch_failed(type(exc).__name__)
-            raise
-        run = AgentRunState(
-            run_id,
-            session.session_id,
-            started["process_id"],
-            parser=parser,
-            invocation_summary=summarize_codex_options(effective_codex_options),
-            runtime_context=dict(started.get("runtime_context", {})),
-            action=codex_action,
-            observation=observation,
-        )
-        with self._agent_lock:
-            session.runs[run.run_id] = run
-        if manual_approval:
-            try:
-                self._flush_manual_protocol(run)
-            except Exception as exc:
-                if observation is not None:
-                    observation.launch_failed(type(exc).__name__)
-                run.parser.observation_delivery_failed()
-                self._stop_process(run.process_id, force=True)
-                raise
-        initial_state = "running" if started["running"] else (
-            "succeeded" if started.get("exit_code") == 0 else "failed"
-        )
-        run.state = initial_state
-        record = self._get_managed_process(run.process_id)
-        with record.lock:
-            finalize_now = record.finished.is_set()
-            if not finalize_now:
-                record.completion_callback = lambda: self._refresh_agent_run(session, run)
-        if finalize_now:
-            self._refresh_agent_run(session, run)
-        return {
-            "execution": "background",
-            "session_id": session.session_id,
-            "provider": session.provider,
-            "run_id": run.run_id,
-            "job_id": None,
-            "state": initial_state,
-            "native_session_id": session.native_session_id,
-            "next_seq": 0,
-            "codex_options": dict(run.invocation_summary),
-            "codex_action": run.action,
-            "max_runtime_seconds": started["max_runtime_seconds"],
-            "runtime_context": dict(run.runtime_context),
-            "claude_command_mode": session.claude_command_mode,
-            "outcomes": self._agent_outcomes(run, started),
-        }
+        return self.agent_run_starter.agent_run_start_locked(session, prompt, options, run_action, max_runtime_seconds, idempotency_key)
 
-    def _reauthorize_attached_session(self, session: AgentSessionState) -> None:
+    def _reauthorize_attached_session(self, session: AgentSessionState) -> bool:  # True: changed outside tc
         if session.conversation_ref is None:
-            return
-        catalog = self._require_agent_catalog()
-        record = catalog.authorize_attachment(
-            self.agent_source_policy, session.conversation_ref
-        )
+            return False
+        record = self._require_agent_catalog().authorize_attachment(self.agent_source_policy, session.conversation_ref)
         if (
             record["provider"] != session.provider
             or record["native_session_id"] != session.native_session_id
@@ -4841,259 +4078,33 @@ class TianChengService:
         if not isinstance(raw_cwd, str) or not raw_cwd:
             raise PermissionError("Attached agent session binding is stale or changed")
         try:
-            stored_cwd, policy_root = self._authorize_agent_cwd(
-                raw_cwd, session.sandbox
-            )
+            stored_cwd, policy_root = self._authorize_agent_cwd(raw_cwd, session.sandbox)
         except (PermissionError, WorkspaceSecurityError, FileNotFoundError) as exc:
             raise PermissionError(
                 "Attached agent working directory is no longer authorized"
             ) from exc
         if stored_cwd != session.cwd or policy_root != session.policy_root:
             raise PermissionError("Attached agent session binding is stale or changed")
+        return session.conversation_mark not in (None, record["file_mark"])
 
-    def _get_agent_run(self, session_id: str, run_id: str) -> tuple[AgentSessionState, AgentRunState]:
-        session = self._get_agent_session(session_id)
-        if not isinstance(run_id, str) or not re.fullmatch(r"run_[0-9a-f]{32}", run_id):
-            raise ValueError("run_id is invalid")
-        run = session.runs.get(run_id)
-        if run is None:
-            raise FileNotFoundError("Agent run was not found in this session")
-        return session, run
+    def _get_agent_run(self, session_id: str, run_id: str, *, for_control: bool = False) -> tuple[AgentSessionState, AgentRunState]:
+        return self.agent_run_queries.get_agent_run(session_id, run_id, for_control=for_control)
 
     @staticmethod
     def _append_agent_event(run: AgentRunState, event: NormalizedEvent | None) -> None:
-        if event is None:
-            return
-        with run.lock:
-            if event.type == "command_completed":
-                run.commands_observed += 1
-                code = event.data.get("exit_code")
-                if event.data.get("status") == "failed" or (type(code) is int and code != 0):
-                    run.command_failures += 1
-                elif type(code) is not int or event.data.get("status") != "completed":
-                    run.commands_unknown += 1
-            elif event.type == "error":
-                run.provider_errors_observed += 1
-            run.events.append(event)
-            overflow = len(run.events) - MAX_AGENT_EVENTS
-            if overflow > 0:
-                del run.events[:overflow]
+        return AgentRunRefresher.append_agent_event(run, event)
 
     def _update_agent_native_binding(
         self, session: AgentSessionState, run: AgentRunState
     ) -> None:
-        candidate = run.parser.native_session_id
-        if not candidate:
-            return
-        if run.invocation_summary.get("ephemeral"):
-            return
-        if run.action in {"fork", "review"}:
-            session.native_session_id = candidate
-            session.conversation_ref = None
-            session.source_id = None
-            return
-        if (
-            session.conversation_ref is not None
-            and session.native_session_id != candidate
-        ):
-            run.terminal_override = "failed"
-            run.error_summary = (
-                "Attached agent returned a different native session id"
-            )
-            try:
-                self._stop_process(run.process_id, force=True)
-            except (FileNotFoundError, RuntimeError):
-                pass
-            return
-        session.native_session_id = candidate
+        return self.agent_run_refresh.update_agent_native_binding(session, run)
 
     def _refresh_agent_run(self, session: AgentSessionState, run: AgentRunState) -> dict[str, Any]:
-        with run.lock:
-            profile = self.agent_profiles.get(session.profile)
-            adapter = self.agent_profiles.adapter_for_profile(profile)
-            if profile.provider != session.provider or adapter.provider != session.provider:
-                raise RuntimeError("Agent session provider binding does not match its profile")
-            display_name = adapter.display_name
-            if run.final_process_status is not None:
-                return dict(run.final_process_status)
-            record = self._get_managed_process(run.process_id)
-            if record.output_drain_incomplete and not run.output_gap_observed:
-                run.output_gap_observed = True
-                self._append_agent_event(run, run.parser.synthetic_event("status",
-                    "Agent output drain did not reach EOF", {"reason": "output_drain_incomplete"}))
-                if isinstance(run.parser, (PiJsonlParser, ManualApprovalParser)):
-                    run.terminal_override = "failed"
-                    run.error_summary = "Agent protocol output drain incomplete"
-                    if isinstance(run.parser, ManualApprovalParser):
-                        run.parser.fail(run.error_summary)
-            while True:
-                status = self._managed_process_status(record)
-                chunk, next_offset, gap = record.protocol_stdout(run.stdout_offset, MAX_COMMAND_OUTPUT_BYTES)
-                run.stdout_offset = next_offset
-                if gap:
-                    run.output_gap_observed = True
-                    run.protocol_stream.reset_after_gap()
-                    if isinstance(run.parser, PiJsonlParser):
-                        run.terminal_override = "failed"
-                        run.error_summary = "Pi protocol output was lost"
-                        self._stop_process(run.process_id, force=True)
-                    if isinstance(run.parser, ManualApprovalParser):
-                        run.parser.fail("Manual protocol output lost")
-                    self._append_agent_event(run, run.parser.synthetic_event("status",
-                        f"{display_name} stdout exceeded the retained process buffer",
-                        {"reason": "stdout_cursor_gap"}))
-                with record.lock:
-                    exhausted = run.stdout_offset >= record.stdout_total
-                final = not status["running"] and exhausted
-                try:
-                    lines = run.protocol_stream.feed(chunk, final=final)
-                    for line in lines:
-                        self._append_agent_event(run, run.parser.feed_line(line))
-                except ProtocolStreamError as exc:
-                    run.terminal_override = "failed"
-                    run.error_summary = str(exc)
-                    self._append_agent_event(run, run.parser.synthetic_event("error", str(exc)))
-                    if isinstance(run.parser, PiJsonlParser):
-                        run.parser.policy_violation = True
-                    if isinstance(run.parser, ManualApprovalParser):
-                        run.parser.fail(str(exc))
-                    self._stop_process(run.process_id, force=True)
-                    break
-                status = self._managed_process_status(record)
-                with record.lock:
-                    exhausted = run.stdout_offset >= record.stdout_total
-                if status["running"] or (exhausted and run.protocol_stream.finished):
-                    break
-            if isinstance(run.parser, PiJsonlParser) and run.parser.policy_violation:
-                run.terminal_override = "failed"
-                run.error_summary = "Pi emitted a forbidden tool or oversized protocol line"
-                self._stop_process(run.process_id, force=True)
-            if isinstance(run.parser, ManualApprovalParser):
-                try:
-                    if self._process_status(run.process_id)["running"]:
-                        self._flush_manual_protocol(run)
-                    else:
-                        run.parser.observation_delivery_failed()
-                        run.parser.outgoing.clear()
-                except (RuntimeError, OSError):
-                    if not run.parser.done and self._process_status(run.process_id)["running"]:
-                        self._append_agent_event(run, run.parser.fail("Manual protocol connection closed"))
-                if run.parser.done in {"failed", "cancelled"}:
-                    run.terminal_override = run.parser.done
-                    run.error_summary = run.parser.failure_message
-                    self._stop_process(run.process_id, force=True)
-            self._update_agent_native_binding(session, run)
-
-            # Use the coherent state from the drain loop. If the process exits
-            # just afterwards, its completion callback performs the final drain.
-            if run.terminal_override is not None and record.finished.is_set():
-                status = self._managed_process_status(record)
-            if run.terminal_override is not None:
-                run.state = run.terminal_override
-            elif status["state"] == "timed_out":
-                run.state = "timed_out"
-            elif status["state"] == "stopped":
-                run.state = "cancelled"
-            elif status["running"]:
-                run.state = "running"
-            elif status.get("exit_code") == 0:
-                run.state = "succeeded"
-            else:
-                run.state = "failed"
-
-            terminal = run.state not in {"queued", "running"}
-            if terminal and isinstance(run.parser, ManualApprovalParser):
-                run.parser._withdraw_observation()
-                run.parser.pending.clear()
-                if run.state == "succeeded" and run.parser.done != "succeeded":
-                    run.state = "failed"
-                    run.error_summary = "App-server exited without a completed turn"
-            if (terminal and isinstance(run.parser, PiJsonlParser)
-                and run.state == "succeeded"
-                and (not run.parser.done or run.parser.final_message is None
-                     or run.parser.reported_error or run.parser.policy_violation
-                     or run.output_gap_observed)):
-                run.state = "failed"
-                run.error_summary = "Pi did not produce a valid completed assistant response"
-            if terminal and run.ended_epoch is None:
-                run.ended_epoch = time.time()
-            if terminal and not run.terminal_event_emitted:
-                stderr = self._process_output(
-                    run.process_id,
-                    stream="stderr",
-                    max_bytes=MAX_COMMAND_OUTPUT_BYTES,
-                    after_bytes=run.stderr_offset,
-                )
-                run.stderr_offset = stderr["stderr_next_offset_bytes"]
-                stderr_text = stderr.get("stderr", "").strip()
-                if run.state in {"failed", "timed_out"}:
-                    fallback = run.error_summary or (
-                        f"{display_name} run timed out"
-                        if run.state == "timed_out"
-                        else f"{display_name} exited with code {status.get('exit_code')}"
-                    )
-                    error_event = run.parser.synthetic_event(
-                        "error",
-                        stderr_text or fallback,
-                        {
-                            "state": run.state,
-                            "exit_code": status.get("exit_code"),
-                            "stderr": stderr_text or fallback,
-                        },
-                    )
-                    run.error_summary = error_event.summary
-                    self._append_agent_event(run, error_event)
-                elif run.state == "succeeded":
-                    self._append_agent_event(
-                        run,
-                        run.parser.synthetic_event(
-                            "completed", f"{display_name} process exited successfully; task outcome is unverified"
-                        ),
-                    )
-                else:
-                    self._append_agent_event(
-                        run,
-                        run.parser.synthetic_event(
-                            "status",
-                            f"{display_name} run {run.state}",
-                            {"state": run.state},
-                        ),
-                    )
-                run.terminal_event_emitted = True
-            if terminal and record.finished.is_set():
-                status = self._managed_process_status(record)
-                if run.observation is not None:
-                    outcomes = self._agent_outcomes(run, status)
-                    run.observation.finished(state=run.state, code=status.get('exit_code'),
-                        commands=outcomes['commands'], provider_errors=run.provider_errors_observed,
-                        output_gap=run.output_gap_observed)
-                run.final_process_status = dict(status)
-                # Agent events and provider summaries are the retained result;
-                # raw pipes/buffers are private and no longer needed afterwards.
-                with self._process_lock:
-                    self._agent_process_history[run.process_id] = run.final_process_status
-                    self._processes.pop(run.process_id, None)
-            return status
+        return self.agent_run_refresh.refresh_agent_run(session, run)
 
     @staticmethod
     def _agent_outcomes(run: AgentRunState, status: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "process": {"state": run.state, "exit_code": status.get("exit_code")},
-            "provider_errors_observed": run.provider_errors_observed,
-            "commands": {
-                "status": (
-                    "failures_observed" if run.command_failures else
-                    "unknown" if not run.commands_observed or run.commands_unknown or run.output_gap_observed else
-                    "no_failures_observed"
-                ),
-                "completed_events": run.commands_observed,
-                "failed_events": run.command_failures,
-                "unknown_events": run.commands_unknown,
-                "output_gap_observed": run.output_gap_observed,
-                "coverage": "observed_codex_command_events_only",
-            },
-            "task": "unverified",
-        }
+        return AgentRunRefresher.agent_outcomes(run, status)
 
     def _agent_run_payload(
         self,
@@ -5101,97 +4112,20 @@ class TianChengService:
         run: AgentRunState,
         status: dict[str, Any],
     ) -> dict[str, Any]:
-        with run.lock:
-            available_from = run.events[0].seq if run.events else run.parser.next_seq
-            return {
-                "session_id": session.session_id,
-                "provider": session.provider,
-                "run_id": run.run_id,
-                "state": run.state,
-                "native_session_id": session.native_session_id,
-                "event_count": len(run.events),
-                "available_from_seq": available_from,
-                "next_seq": run.parser.next_seq,
-                "result_ready": run.state not in {"queued", "running"},
-                "has_result": run.parser.final_message is not None,
-                "error": run.error_summary,
-                "codex_options": dict(run.invocation_summary),
-                "codex_action": run.action,
-                "runtime_context": dict(run.runtime_context),
-                "claude_command_mode": session.claude_command_mode,
-                "outcomes": self._agent_outcomes(run, status),
-                "pending_approval_count": len(run.parser.pending) if isinstance(run.parser, ManualApprovalParser) else 0,
-                "created_at": _iso_timestamp(run.created_epoch),
-                "ended_at": _iso_timestamp(run.ended_epoch) if run.ended_epoch else None,
-                "runtime_seconds": status["runtime_seconds"],
-                "max_runtime_seconds": status["max_runtime_seconds"],
-                "exit_code": status.get("exit_code"),
-            }
+        return self.agent_run_refresh.agent_run_payload(session, run, status)
 
     def _flush_manual_protocol(self, run: AgentRunState) -> None:
-        parser = run.parser
-        if not isinstance(parser, ManualApprovalParser) or parser.stdin_closed:
-            return
-        process = self._get_managed_process(run.process_id)
-        parser.expire()
-        if parser.done != "failed":
-            while parser.outgoing:
-                message = parser.outgoing.pop(0)
-                delivery = parser.observation_delivery.pop(json.dumps(message.get('id')), None)
-                try:
-                    process.send_input(json.dumps(message, ensure_ascii=False) + "\n")
-                except (RuntimeError, OSError):
-                    if delivery is not None:
-                        parser._observe_approval('response_failed', delivery[0], {'decision': delivery[1]})
-                    raise
-                if delivery is not None:
-                    parser._observe_approval('response_delivered', delivery[0], {'decision': delivery[1]})
-        if parser.done:
-            parser.stdin_closed = True
-            process.send_input("", close_stdin=True)
+        return self.agent_approval_runtime.flush_manual_protocol(run)
 
     def agent_approval_list(self, session_id: str, run_id: str) -> dict[str, Any]:
-        session, run = self._get_agent_run(session_id, run_id)
-        with session.lock, run.lock:
-            self._refresh_agent_run(session, run)
-            requests = run.parser.list_pending() if isinstance(run.parser, ManualApprovalParser) else []
-            if run.state in {"queued", "running"}:
-                self._flush_manual_protocol(run)
-            return {"session_id": session_id, "run_id": run_id, "state": run.state,
-                    "requests": requests, "count": len(requests)}
+        return self.agent_approval_runtime.agent_approval_list(session_id, run_id)
 
     def agent_approval_respond(self, session_id: str, run_id: str,
                                approval_id: str, decision: str) -> dict[str, Any]:
-        session, run = self._get_agent_run(session_id, run_id)
-        with session.lock, run.lock:
-            self._refresh_agent_run(session, run)
-            if session.closed or run.state not in {"queued", "running"}:
-                raise PermissionError("Approval run is no longer active")
-            if not isinstance(run.parser, ManualApprovalParser):
-                raise ValueError("Run is not using manual approval")
-            # A workspace grant revoked while approval was pending must not be
-            # resurrected by responding to the request.
-            self._agent_working_directory(session)
-            if session.conversation_ref is not None:
-                self._reauthorize_attached_session(session)
-            reply = run.parser.respond(approval_id, decision)
-            try:
-                self._flush_manual_protocol(run)
-            except (RuntimeError, OSError):
-                run.parser.fail("Approval response delivery failed")
-                self._stop_process(run.process_id, force=True)
-                raise RuntimeError("Approval response could not be delivered") from None
-            self._append_agent_event(run, run.parser.synthetic_event(
-                "approval_responded", "Approval decision submitted",
-                {"approval_id": approval_id, "decision": decision},
-            ))
-            return {"session_id": session_id, "run_id": run_id, **reply}
+        return self.agent_approval_runtime.agent_approval_respond(session_id, run_id, approval_id, decision)
 
     def agent_run_inspect(self, session_id: str, run_id: str) -> dict[str, Any]:
-        session, run = self._get_agent_run(session_id, run_id)
-        status = self._refresh_agent_run(session, run)
-        with run.lock:
-            return self._agent_run_payload(session, run, status)
+        return self.agent_run_queries.agent_run_inspect(session_id, run_id)
 
     def agent_run_events(
         self,
@@ -5202,180 +4136,32 @@ class TianChengService:
         max_bytes: int = 64 * 1024,
         wait_ms: int = 0,
     ) -> dict[str, Any]:
-        after = _bounded_int(after_seq, minimum=0, maximum=1_000_000, label="after_seq")
-        page_limit = _bounded_int(limit, minimum=1, maximum=500, label="limit")
-        byte_limit = _bounded_int(max_bytes, minimum=1, maximum=MAX_COMMAND_OUTPUT_BYTES, label="max_bytes")
-        wait = _bounded_int(wait_ms, minimum=0, maximum=10_000, label="wait_ms")
-        session, run = self._get_agent_run(session_id, run_id)
-        deadline = time.monotonic() + (wait / 1000)
-        while True:
-            status = self._refresh_agent_run(session, run)
-            with run.lock:
-                available_from = run.events[0].seq if run.events else run.parser.next_seq
-                effective_after = max(after, available_from)
-                candidates = [event for event in run.events if event.seq >= effective_after]
-                terminal = run.state not in {"queued", "running"}
-            if candidates or terminal or time.monotonic() >= deadline:
-                break
-            time.sleep(min(0.05, max(0.001, deadline - time.monotonic())))
-
-        selected: list[dict[str, Any]] = []
-        used = 0
-        required_bytes_for_next_event: int | None = None
-        with run.lock:
-            available_from = run.events[0].seq if run.events else run.parser.next_seq
-            effective_after = max(after, available_from)
-            for event in run.events:
-                if event.seq < effective_after:
-                    continue
-                payload = event.as_dict()
-                size = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-                if len(selected) >= page_limit or used + size > byte_limit:
-                    required_bytes_for_next_event = size
-                    break
-                selected.append(payload)
-                used += size
-            next_seq = selected[-1]["seq"] + 1 if selected else effective_after
-            has_more = any(event.seq >= next_seq for event in run.events)
-            return {
-                "session_id": session.session_id,
-                "provider": session.provider,
-                "run_id": run.run_id,
-                "state": run.state,
-                "native_session_id": session.native_session_id,
-                "events": selected,
-                "available_from_seq": available_from,
-                "next_seq": next_seq,
-                "has_more": has_more,
-                "required_bytes_for_next_event": required_bytes_for_next_event,
-                "cursor_gap": after < available_from,
-                "truncated": bool(status.get("stdout_truncated")) or after < available_from,
-            }
+        return self.agent_run_queries.agent_run_events(session_id, run_id, after_seq, limit, max_bytes, wait_ms)
 
     def agent_run_result(
         self, session_id: str, run_id: str, max_bytes: int = 64 * 1024
     ) -> dict[str, Any]:
-        maximum = _bounded_int(
-            max_bytes, minimum=1, maximum=MAX_COMMAND_OUTPUT_BYTES, label="max_bytes"
-        )
-        session, run = self._get_agent_run(session_id, run_id)
-        status = self._refresh_agent_run(session, run)
-        with run.lock:
-            message = run.parser.final_message
-            result = None
-            truncated = False
-            if message is not None:
-                result, truncated, _ = _truncate_utf8(message, maximum)
-            return {
-                **self._agent_run_payload(session, run, status),
-                "result": result,
-                "truncated": truncated,
-                "max_bytes": maximum,
-            }
+        return self.agent_run_queries.agent_run_result(session_id, run_id, max_bytes)
 
     def agent_run_cancel(self, session_id: str, run_id: str, reason: str = "") -> dict[str, Any]:
-        session, run = self._get_agent_run(session_id, run_id)
-        status = self._refresh_agent_run(session, run)
-        if run.state not in {"queued", "running"}:
-            safe_reason, _ = redact_text(reason or "run already finished", 1024)
-            return {
-                **self._agent_run_payload(session, run, status),
-                "already_finished": True,
-                "reason": safe_reason,
-            }
-        run.cancelled = True
-        run.terminal_override = "cancelled"
-        self._stop_process(run.process_id, force=True)
-        status = self._refresh_agent_run(session, run)
-        safe_reason, _ = redact_text(reason or "cancelled by caller", 1024)
-        return {
-            **self._agent_run_payload(session, run, status),
-            "already_finished": False,
-            "reason": safe_reason,
-        }
+        return self.agent_run_queries.agent_run_cancel(session_id, run_id, reason)
 
     def stop_process(self, process_id: str, force: bool = False) -> dict[str, Any]:
-        self._get_public_process(process_id)
-        return self._stop_process(process_id, force)
-
-    def _stop_process(self, process_id: str, force: bool = False) -> dict[str, Any]:
-        with self._process_lock:
-            final = self._agent_process_history.get(process_id)
-        if final is not None:
-            return {**final, "already_exited": True}
-        record = self._get_managed_process(process_id)
-        with record.resource_lock:
-            process = record.process
-            if process is None or process.poll() is not None:
-                already_exited = True
-            else:
-                already_exited = False
-                if not record.stop_requested and record.observation is not None:
-                    record.observation.cancel_requested()
-                record.stop_requested = True
-                if force and record.kill_job.active:
-                    record.kill_job.terminate()
-                else:
-                    try:
-                        process.terminate()
-                        process.wait(timeout=5)
-                    except (OSError, subprocess.TimeoutExpired):
-                        if record.kill_job.active:
-                            record.kill_job.terminate()
-                        else:
-                            _terminate_process_tree(process)
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    _terminate_process_tree(process)
-        record.finished.wait(timeout=2)
-        return {**self._managed_process_status(record), "already_exited": already_exited}
+        self._deny_historical_process_control(process_id)
+        self.processes.get_public(process_id)
+        return self.processes.stop(process_id, force)
 
     def stop_all_processes(self) -> None:
-        with self._process_lock:
-            ids = [
-                process_id
-                for process_id, record in self._processes.items()
-                if not record.resources_released
-            ]
-        for process_id in ids:
-            try:
-                self._stop_process(process_id, force=True)
-            except Exception:
-                pass
+        self.processes.stop_all()
 
     def shutdown(self) -> None:
         """Stop managed work without waiting on uncooperative background threads."""
 
-        self._process_slots.close()
-        with self._process_lock:
-            self._process_closing = True
+        self.processes.close()
         self._grant_reaper_stop.set()
         if self._grant_reaper is not None and self._grant_reaper.is_alive():
             self._grant_reaper.join(timeout=1)
-        with self._agent_lock:
-            sessions = list(self._agent_sessions.values())
-            runs = [(session, run) for session in sessions for run in session.runs.values()]
-        for session, run in runs:
-            try:
-                self._refresh_agent_run(session, run)
-            except Exception:
-                pass
-        with self._agent_lock:
-            active_runs: list[tuple[AgentSessionState, AgentRunState]] = []
-            for session in sessions:
-                session.closed = True
-                for run in session.runs.values():
-                    if run.state in {"queued", "running"}:
-                        run.terminal_override = "aborted_on_shutdown"
-                        active_runs.append((session, run))
-        for session, run in active_runs:
-            try:
-                self._stop_process(run.process_id, force=True)
-                self._refresh_agent_run(session, run)
-            except Exception:
-                run.state = "aborted_on_shutdown"
-                run.ended_epoch = run.ended_epoch or time.time()
+        self.agent_sessions.shutdown()
         if self.jobs is not None:
             self.jobs.shutdown(wait_seconds=2.0)
         self.media.clear()
@@ -5383,3 +4169,5 @@ class TianChengService:
         self.stop_all_processes()
         if self._owns_execution_store and self.execution_store is not None:
             self.execution_store.close()
+        if self.runtime_store is not None:
+            self.runtime_store.close()

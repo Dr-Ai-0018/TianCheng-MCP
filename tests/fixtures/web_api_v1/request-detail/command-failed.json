@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_2ac574a0eb6c7ae1ec8937cb3790c533",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "summary": {
+      "request_id": "req_call_420fce314175df402adbeae3cfbbb856",
+      "kind": "tool_call",
+      "session_id": null,
+      "run_id": null,
+      "job_id": null,
+      "process_id": null,
+      "invocation_id": "420fce314175df402adbeae3cfbbb856",
+      "grant_request_id": null,
+      "tool": "run_command",
+      "title": "uv run pytest -q",
+      "origin": "mcp",
+      "caller_label": "ChatGPT（经 Tunnel）",
+      "agent_label": null,
+      "state": "failed",
+      "state_reason": "exit_code_nonzero",
+      "observed_at": "2026-10-26T00:28:30.000Z",
+      "created_at": "2026-10-26T00:26:40.000Z",
+      "updated_at": "2026-10-26T00:26:48.100Z",
+      "finished_at": "2026-10-26T00:26:48.100Z",
+      "duration_ms": 8100,
+      "result_availability": "available",
+      "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+      "needs_approval": false
+    },
+    "parameters": [
+      {
+        "label": "调用方",
+        "value": "ChatGPT（经 Tunnel）",
+        "redacted": false
+      },
+      {
+        "label": "程序",
+        "value": "uv（balanced 名单）",
+        "redacted": false
+      },
+      {
+        "label": "参数",
+        "value": "3 个",
+        "redacted": true
+      },
+      {
+        "label": "工作目录",
+        "value": "./",
+        "redacted": false
+      },
+      {
+        "label": "退出码",
+        "value": "1",
+        "redacted": false
+      }
+    ],
+    "timeline": [
+      {
+        "phase": "received",
+        "state": "done",
+        "at": "2026-10-26T00:26:40.000Z",
+        "note": null
+      },
+      {
+        "phase": "permission_checked",
+        "state": "done",
+        "at": "2026-10-26T00:26:40.000Z",
+        "note": "uv 在 balanced 名单内"
+      },
+      {
+        "phase": "running",
+        "state": "done",
+        "at": "2026-10-26T00:26:40.000Z",
+        "note": null
+      },
+      {
+        "phase": "result",
+        "state": "failed",
+        "at": "2026-10-26T00:26:48.100Z",
+        "note": "退出码 1"
+      }
+    ],
+    "result": {
+      "availability": "available",
+      "size_bytes": 6144,
+      "expires_at": "2026-10-27T00:26:48.100Z",
+      "reason_code": null
+    },
+    "approvals": [],
+    "actions": [
+      "inspect",
+      "read_result"
+    ],
+    "events": {
+      "available_from_seq": 1,
+      "next_seq": 3,
+      "has_more": false
+    },
+    "redaction": "partial"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

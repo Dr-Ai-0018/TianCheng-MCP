@@ -8,11 +8,22 @@ import stat
 import time
 
 
-def checked_path(path: Path, root: Path | None = None) -> Path:
+def checked_path(path: Path, root: Path | None = None, *, trusted: Path | None = None) -> Path:
+    """Reject links and reparse points on the path and every ancestor.
+
+    ``trusted`` is an ancestor the caller has just checked itself (a scan
+    over many siblings); only the components below it are inspected again.
+    """
     path = Path(os.path.abspath(path))
     if root is not None and path != root and root not in path.parents:
         raise PermissionError('Record path is outside the private root')
-    for p in (*reversed(path.parents), path):
+    chain = (*reversed(path.parents), path)
+    if trusted is not None:
+        trusted = Path(os.path.abspath(trusted))
+        if trusted not in path.parents:
+            raise PermissionError('Record path is outside the checked ancestor')
+        chain = tuple(p for p in chain if trusted in p.parents)
+    for p in chain:
         try:
             info = p.lstat()
         except FileNotFoundError:
@@ -102,6 +113,17 @@ def _windows_descriptor(path: Path, create: bool = False, *, create_file: bool =
             raise PermissionError('Cannot inspect record owner')
         sid = sid_text.value
         kernel.LocalFree(sid_text)
+        # An elevated token names Administrators as the default owner, so files
+        # SQLite creates itself (the -wal/-shm sidecars) are owned by that group.
+        # Accept exactly this token's default owner; the DACL check still applies.
+        adv.GetTokenInformation(token, 4, None, 0, ctypes.byref(needed))
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not adv.GetTokenInformation(token, 4, buffer, needed, ctypes.byref(needed)):
+            raise PermissionError('Cannot inspect record owner')
+        if not adv.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer(buffer).value, ctypes.byref(sid_text)):
+            raise PermissionError('Cannot inspect record owner')
+        owners = {sid, sid_text.value}
+        kernel.LocalFree(sid_text)
     finally:
         kernel.CloseHandle(token)
     descriptor = ctypes.c_void_p()
@@ -127,7 +149,10 @@ def _windows_descriptor(path: Path, create: bool = False, *, create_file: bool =
             else:
                 kernel.CreateDirectoryW.argtypes = [w.LPCWSTR, ctypes.POINTER(Attributes)]
                 if not kernel.CreateDirectoryW(str(path), ctypes.byref(attrs)):
-                    raise PermissionError('Cannot create private record directory')
+                    if ctypes.get_last_error() != 183:
+                        raise PermissionError('Cannot create private record directory')
+                    # Created concurrently by another writer: the existing
+                    # directory still has to pass the owner/ACL checks below.
         finally:
             kernel.LocalFree(descriptor)
     owner, dacl = ctypes.c_void_p(), ctypes.c_void_p()
@@ -137,7 +162,7 @@ def _windows_descriptor(path: Path, create: bool = False, *, create_file: bool =
     try:
         if not adv.ConvertSidToStringSidW(owner, ctypes.byref(owner_text)):
             raise PermissionError('Cannot inspect private record owner')
-        if owner_text.value != sid or not dacl.value:
+        if owner_text.value not in owners or not dacl.value:
             raise PermissionError('Records must be owned by the current user')
         if not _windows_dacl_is_private(dacl, sid, adv, kernel):
             raise PermissionError('Record ACL grants access outside the private boundary')
@@ -154,13 +179,14 @@ def private_directory(path: Path, root: Path | None = None) -> Path:
         if os.name == 'nt':
             _windows_descriptor(path, create=True)
         else:
-            path.mkdir(mode=0o700)
+            with contextlib.suppress(FileExistsError):
+                path.mkdir(mode=0o700)
     validate_private(path, directory=True)
     return path
 
 
-def validate_private(path: Path, *, directory: bool = False) -> None:
-    checked_path(path)
+def validate_private(path: Path, *, directory: bool = False, trusted: Path | None = None) -> None:
+    checked_path(path, trusted=trusted)
     info = path.stat()
     if not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)):
         raise PermissionError('Records require ordinary private files and directories')
@@ -170,10 +196,10 @@ def validate_private(path: Path, *, directory: bool = False) -> None:
         raise PermissionError('Records require current ownership and private permissions')
 
 
-def private_open(path: Path, mode: str = 'a+b'):
-    checked_path(path)
+def private_open(path: Path, mode: str = 'a+b', *, trusted: Path | None = None):
+    checked_path(path, trusted=trusted)
     if path.exists():
-        validate_private(path)
+        validate_private(path, trusted=trusted)
     elif os.name == 'nt' and mode != 'r+b':
         # Elevated Windows accounts may default new file ownership to the
         # Administrators group. Set the actual user owner at creation, without
@@ -183,7 +209,7 @@ def private_open(path: Path, mode: str = 'a+b'):
     flags |= getattr(os, 'O_NOFOLLOW', 0)
     fd = os.open(path, flags, 0o600)
     try:
-        validate_private(path)
+        validate_private(path, trusted=trusted)
         return os.fdopen(fd, mode)
     except BaseException:
         os.close(fd)
@@ -191,11 +217,11 @@ def private_open(path: Path, mode: str = 'a+b'):
 
 
 class FileLock:
-    def __init__(self, path: Path, *, create: bool = True) -> None:
-        self.path, self.create, self.handle = path, create, None
+    def __init__(self, path: Path, *, create: bool = True, trusted: Path | None = None) -> None:
+        self.path, self.create, self.handle, self.trusted = path, create, None, trusted
 
     def acquire(self, timeout: float = 0) -> 'FileLock':
-        handle = private_open(self.path, 'a+b' if self.create else 'r+b')
+        handle = private_open(self.path, 'a+b' if self.create else 'r+b', trusted=self.trusted)
         if self.create and self.path.stat().st_size == 0:
             handle.write(b'0'); handle.flush()
         deadline = time.monotonic() + timeout
@@ -237,9 +263,10 @@ class FileLock:
         self.release()
 
 
-def producer_live(path: Path) -> bool | None:
+def producer_live(path: Path, *, path_checked: bool = False) -> bool | None:
+    """``path_checked``: the caller has just checked ``path`` and its ancestry."""
     try:
-        lock = FileLock(path / 'owner.lock', create=False).acquire()
+        lock = FileLock(path / 'owner.lock', create=False, trusted=path if path_checked else None).acquire()
     except BlockingIOError:
         return True
     except (OSError, ValueError):

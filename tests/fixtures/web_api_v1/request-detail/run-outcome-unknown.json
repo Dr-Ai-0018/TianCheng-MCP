@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_182d8008586d8faa32075a73fc79679d",
+  "server_revision": "srv_1ec83f35033d687e81af2f85d5557db4",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "summary": {
+      "request_id": "req_run_dd191696e15e2ee293410d02454c5f94",
+      "kind": "agent_run",
+      "session_id": "sess_ec18eac8d758b1eba52d3c10d39adc6d",
+      "run_id": "run_dd191696e15e2ee293410d02454c5f94",
+      "job_id": null,
+      "process_id": null,
+      "invocation_id": "4c1dc1f491eb4e4e3e5e34a36df4fd84",
+      "grant_request_id": null,
+      "tool": "agent_run",
+      "title": "让 Claude 整理变更日志",
+      "origin": "mcp",
+      "caller_label": "ChatGPT（经 Tunnel）",
+      "agent_label": "Claude",
+      "state": "outcome_unknown",
+      "state_reason": "server_restart",
+      "observed_at": "2026-10-26T00:28:30.000Z",
+      "created_at": "2026-10-25T23:40:01.000Z",
+      "updated_at": "2026-10-26T00:28:30.000Z",
+      "finished_at": null,
+      "duration_ms": null,
+      "result_availability": "unavailable",
+      "generation": "gen_9becf537d7d5f51d75a3baff044b7b38",
+      "needs_approval": false
+    },
+    "parameters": [
+      {
+        "label": "调用方",
+        "value": "ChatGPT（经 Tunnel）",
+        "redacted": false
+      },
+      {
+        "label": "Agent",
+        "value": "Claude · 固定模板",
+        "redacted": false
+      }
+    ],
+    "timeline": [
+      {
+        "phase": "received",
+        "state": "done",
+        "at": "2026-10-25T23:40:01.000Z",
+        "note": null
+      },
+      {
+        "phase": "permission_checked",
+        "state": "done",
+        "at": "2026-10-25T23:40:01.000Z",
+        "note": null
+      },
+      {
+        "phase": "running",
+        "state": "failed",
+        "at": "2026-10-25T23:40:02.000Z",
+        "note": "服务在运行中重启，结果未知"
+      },
+      {
+        "phase": "result",
+        "state": "skipped",
+        "at": null,
+        "note": null
+      }
+    ],
+    "result": {
+      "availability": "unavailable",
+      "size_bytes": null,
+      "expires_at": null,
+      "reason_code": "server_restart"
+    },
+    "approvals": [],
+    "actions": [
+      "inspect",
+      "start_new_request"
+    ],
+    "events": {
+      "available_from_seq": 1,
+      "next_seq": 1,
+      "has_more": false
+    },
+    "redaction": "partial"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

@@ -12,7 +12,7 @@ from tiancheng_mcp.access_context import AccessContext
 from tiancheng_mcp.policy import AccessPolicy, AccessRule, AccessPolicyError
 from tiancheng_mcp.security import WorkspaceSecurityError
 from tiancheng_mcp.service import TianChengService
-from tiancheng_mcp import service as service_module
+from tiancheng_mcp import process_manager
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def test_managed_command_runs_and_remains_owned_by_parent_service(workspace,exte
         state=service.process_status(identity)
         assert state['exit_code']==0 and state['resources_released']
         assert Path(service.process_output(identity)['stdout'].strip())==external.resolve()
-        assert service.list_processes()['count']==1 and service._process_slots.active_count==0
+        assert service.list_processes()['count']==1 and service.processes.slots.active_count==0
         assert state['cwd'].startswith('<policy>/')
     finally:service.shutdown()
 
@@ -65,12 +65,12 @@ def test_unapproved_cwd_never_spawns(workspace,external,monkeypatch,managed,rule
     if rule.startswith('child-'):
         rules.append(AccessRule(target,'deny' if rule=='child-deny' else 'full',allow_exec=rule!='child-no-exec',require_approval=rule=='child-approval'))
     service=service_for(workspace,external,access_policy=AccessPolicy(workspace,rules))
-    monkeypatch.setattr(service_module.subprocess,'Popen',lambda *a,**kw:pytest.fail('unauthorized cwd spawned'))
+    monkeypatch.setattr(process_manager.subprocess,'Popen',lambda *a,**kw:pytest.fail('unauthorized cwd spawned'))
     try:
         with pytest.raises(PermissionError):
             if managed:service.start_process('python',['--version'],cwd=str(target))
             else:service.run_command('python',['--version'],cwd=str(target))
-        assert service._process_slots.active_count==0 and not service._processes
+        assert service.processes.slots.active_count==0 and not service.processes.records
     finally:service.shutdown()
 
 
@@ -98,11 +98,11 @@ def test_policy_change_between_initial_validation_and_spawn_is_rechecked(workspa
         service.access_policy=AccessPolicy(workspace,[AccessRule(workspace,'full'),AccessRule(external,'deny')])
         return result
     monkeypatch.setattr(service,'_validated_exec_request',change)
-    monkeypatch.setattr(service_module.subprocess,'Popen',lambda *a,**kw:pytest.fail('revoked cwd spawned'))
+    monkeypatch.setattr(process_manager.subprocess,'Popen',lambda *a,**kw:pytest.fail('revoked cwd spawned'))
     try:
         with pytest.raises(PermissionError):
             (service.start_process if managed else service.run_command)('python',['--version'],cwd=str(external))
-        assert service._process_slots.active_count==0
+        assert service.processes.slots.active_count==0
     finally:service.shutdown()
 
 
@@ -147,7 +147,7 @@ def test_prepared_process_policy_root_cannot_bypass_exec_rule(workspace,external
         prefix=service._prepare_exec_command('python',['--version'])
         with pytest.raises(PermissionError):
             service._start_managed_process_prepared('python',prefix,external,policy_root=external,max_runtime_seconds=10,output_limit_bytes=4096)
-        assert service._process_slots.active_count==0
+        assert service.processes.slots.active_count==0
     finally:service.shutdown()
 
 

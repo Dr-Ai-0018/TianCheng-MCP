@@ -1,37 +1,61 @@
-"""Opt-in Pi Coding Agent adapter with no file or command tools."""
+"""Opt-in Pi Coding Agent adapter.
+
+read-only runs Pi with ``--no-tools``; workspace-write keeps Pi's own default
+tools, and each shell call is recorded (see ``pi_commands``).
+
+Each tc session keeps one Pi conversation: the first run takes the ID from Pi's
+session header, later runs reopen it with ``--session <id>``. Pi exits with an
+error when that conversation is gone, and a different header ID fails the run.
+An attached catalog conversation continues the same way; ``fork`` starts a new
+conversation from a copy with ``--fork <id>`` and binds the session to it.
+"""
 
 from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Mapping
 
 from .agent_adapters import (
+    synthetic_event,
     AdapterCapabilities,
     AgentProfile,
+    HistoryHome,
+    DiscoveryContext,
     MAX_AGENT_PROMPT_CHARS,
     MAX_EVENT_DATA_BYTES,
     NormalizedEvent,
+    observe_parser_event,
     redact_text,
-    _notify_observation,
 )
+from .agent_usage import UsageMeter, total
+from .pi_catalog import HISTORY
+from .pi_commands import PiShellTracker
+from .pi_options import FORK, RULES as RUN_OPTIONS, routing_arguments
+from .pi_profile import MODEL as _MODEL, PROVIDER as _PROVIDER, RULES as PROFILE_RULES
 
-_PROVIDER = re.compile(r"[a-z][a-z0-9-]{0,63}\Z")
-_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}\Z")
+# Pi session IDs are UUIDs; a full UUID also keeps Pi's prefix lookup exact.
+NATIVE_SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
 class PiJsonlParser:
     """Keep bounded public events; never forward raw Pi messages or tool data."""
 
+    strict_protocol = True
+    # A continued run must report the conversation it was asked to reopen.
+    keeps_native_session_id = True
+
     def __init__(self) -> None:
         self.next_seq = 0
-        # The first release uses --no-session, so there is no resumable ID.
         self.native_session_id: str | None = None
         self.final_message: str | None = None
         self.done = False
         self.policy_violation = False
         self.reported_error = False
         self.update_count = 0
+        self.commands = PiShellTracker()
+        self.usage = UsageMeter("pi:message_end.message.usage")
 
     def feed_line(self, line: str) -> NormalizedEvent | None:
         if not isinstance(line, str) or not line.strip():
@@ -47,6 +71,9 @@ class PiJsonlParser:
             return None
         kind = raw.get("type")
         if kind == "session":
+            candidate = raw.get("id")
+            if isinstance(candidate, str) and NATIVE_SESSION_ID.fullmatch(candidate):
+                self.native_session_id = candidate
             return self.synthetic_event("thread_started", "Pi run started")
         if kind == "message_update":
             # Keep the caller informed during long generations without
@@ -55,22 +82,28 @@ class PiJsonlParser:
             if self.update_count % 32 == 0:
                 return self.synthetic_event("status", "Pi response is still streaming")
             return None
-        if kind in {"tool_execution_start", "tool_execution_end"}:
-            self.policy_violation = True
-            return self.synthetic_event("error", "Pi tool execution is disabled")
+        shell = self.commands.observe(raw)
+        if shell is not None:
+            # The tracker already redacted and bounded the data; keep exit codes as integers.
+            event_type, summary_value, data, clipped = shell
+            summary, summary_clipped = redact_text(summary_value)
+            event = NormalizedEvent(self.next_seq, event_type, summary, data, clipped or summary_clipped)
+            self.next_seq += 1
+            observe_parser_event(self, event, raw)
+            return event
         if kind == "message_end":
             message = raw.get("message")
             if not isinstance(message, dict) or message.get("role") != "assistant":
                 return None
+            self._record_usage(message)
             content = message.get("content")
             if not isinstance(content, list):
                 return None
-            if any(
-                isinstance(block, dict) and block.get("type") == "toolCall"
-                for block in content
-            ):
-                self.policy_violation = True
-                return self.synthetic_event("error", "Pi tool calls are disabled")
+            if message.get("stopReason") in {"error", "aborted"}:
+                # 1.x reports model failures here, then may retry the turn;
+                # partial text from a failed attempt is never the answer.
+                self.final_message = None
+                return self.synthetic_event("status", "Pi model request failed")
             text = "\n".join(
                 block["text"] for block in content
                 if isinstance(block, dict)
@@ -88,44 +121,79 @@ class PiJsonlParser:
                     )
                 return event
             return None
-        if kind == "agent_end":
+        if kind == "agent_end" and raw.get("willRetry") is True:
+            return self.synthetic_event("status", "Pi is retrying the model request")
+        if kind in {"agent_end", "agent_settled"} and not self.done:
+            # 1.x ends with agent_settled after any retries; older builds stop at agent_end.
             self.done = True
+            if raw.get("aborted") is True or self.final_message is None:
+                return self.synthetic_event("error", "Pi run ended without a response")
             return self.synthetic_event("completed", "Pi run completed")
         if kind == "error":
             self.reported_error = True
             return self.synthetic_event("error", "Pi reported an error")
         return None
 
+    def _record_usage(self, message: dict) -> None:
+        # Every model call counts, failed attempts included. input excludes cache reads and writes.
+        usage = message.get("usage")
+        if not isinstance(usage, dict):
+            return
+        provider, model = message.get("provider"), message.get("model")
+        self.usage.record(
+            model=f"{provider}/{model}" if isinstance(provider, str) and isinstance(model, str) else None,
+            input_tokens=total(usage.get("input"), usage.get("cacheRead"), usage.get("cacheWrite")),
+            cache_read_tokens=usage.get("cacheRead"), cache_write_tokens=usage.get("cacheWrite"),
+            output_tokens=usage.get("output"), reasoning_tokens=usage.get("reasoning"))
+
     def synthetic_event(
-        self, event_type: str, summary_value: object,
-        data: dict[str, Any] | None = None,
+        self, event_type: str, summary_value: object, data: dict[str, Any] | None = None
     ) -> NormalizedEvent:
-        summary, summary_clipped = redact_text(summary_value)
-        safe_data: dict[str, Any] = {}
-        data_clipped = False
-        for key, value in (data or {}).items():
-            safe_value, clipped = redact_text(value, MAX_EVENT_DATA_BYTES)
-            safe_data[str(key)] = safe_value
-            data_clipped |= clipped
-        event = NormalizedEvent(
-            self.next_seq, event_type, summary, safe_data,
-            summary_clipped or data_clipped,
-        )
-        self.next_seq += 1
-        _notify_observation(self, event.type, {"source_seq": event.seq})
-        return event
+        return synthetic_event(self, event_type, summary_value, data)
 
 
 class PiAdapter:
     provider = "pi"
     display_name = "Pi Coding Agent"
+    short_label = "Pi"
     command = "pi"
-    capabilities = AdapterCapabilities()
-    tested_cli_version = "0.85.1"
+    history_home = HistoryHome("PI_CODING_AGENT_DIR", ".pi/agent", "sessions")
+    history_reader = HISTORY
+    exec_builtin = False
+    profile_rules = PROFILE_RULES
+    run_options = RUN_OPTIONS
+    capabilities = AdapterCapabilities(
+        attach=True,
+        resume=True,
+        fork=True,
+        entry_change_error="Pi CLI entry changed since service startup",
+    )
+    tested_cli_version = "1.5.2"
 
     def profiles(self) -> tuple[AgentProfile, ...]:
         # Pi has no implicit model or credential. A local profile is required.
         return ()
+
+    def discover_command(self, context: DiscoveryContext) -> list[str] | None:
+        """Pi runs only from an operator-configured ``cli.js`` under trusted Node."""
+        if context.configured_entry is None:
+            return None
+        entry = Path(context.configured_entry)
+        if not entry.is_absolute() or entry.suffix.casefold() != ".js":
+            raise ValueError("Pi CLI entry must be an absolute JavaScript file")
+        if not entry.is_file():
+            raise ValueError("Pi CLI entry must be an existing regular file")
+        for component in (entry, *entry.parents):
+            if component.is_symlink() or (
+                hasattr(component, "is_junction") and component.is_junction()
+            ):
+                raise ValueError("Pi CLI entry cannot traverse a link or junction")
+        resolved = entry.resolve(strict=True)
+        if entry.is_relative_to(context.workspace) or resolved.is_relative_to(context.workspace):
+            raise PermissionError("Pi CLI entry cannot be inside the workspace")
+        if not context.node:
+            raise RuntimeError("Pi CLI entry requires a trusted Node executable")
+        return [*context.node, str(resolved)]
 
     def probe(self, executable_prefix: list[str] | None) -> bool:
         return bool(executable_prefix)
@@ -149,28 +217,39 @@ class PiAdapter:
         if not isinstance(cwd, str) or not cwd:
             raise ValueError("cwd must be text")
         profile.validate_sandbox(sandbox)
-        if native_session_id is not None:
-            raise NotImplementedError("Pi resume is not available yet")
-        if invocation_options:
-            raise NotImplementedError("Pi invocation options are not available")
-        if action != "continue":
-            raise NotImplementedError("Pi supports continue action only")
+        if native_session_id is not None and (
+            not isinstance(native_session_id, str)
+            or not NATIVE_SESSION_ID.fullmatch(native_session_id)
+        ):
+            raise ValueError("native_session_id is invalid")
+        if action not in self.run_options.actions:
+            raise NotImplementedError("Pi supports continue and fork actions only")
+        if action == FORK and native_session_id is None:
+            raise ValueError("fork requires a bound native session id")
         if not profile.pi_provider or not _PROVIDER.fullmatch(profile.pi_provider):
             raise ValueError("Pi provider is invalid")
         if not profile.pi_model or not _MODEL.fullmatch(profile.pi_model):
             raise ValueError("Pi model is invalid")
-        return [
+        command = [
             *executable_prefix,
-            "--provider", profile.pi_provider,
-            "--model", profile.pi_model,
+            *routing_arguments(profile.pi_provider, profile.pi_model, invocation_options),
             "--mode", "json",
             "--print", prompt,
-            "--no-session",
             "--no-extensions",
             "--no-approve",
             "--no-context-files",
             "--no-skills",
             "--no-prompt-templates",
             "--no-themes",
-            "--no-tools",
         ]
+        if sandbox == "read-only":
+            command.append("--no-tools")
+        # workspace-write keeps Pi's own default tools (read, bash, edit, write);
+        # Pi itself decides what they may touch. tc only records shell calls.
+        if native_session_id and action == FORK:
+            # A new conversation from a copy; the original file is untouched.
+            command.extend(("--fork", native_session_id))
+        elif native_session_id:
+            # Unlike --session-id, --session exits instead of starting a new conversation.
+            command.extend(("--session", native_session_id))
+        return command

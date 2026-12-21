@@ -134,28 +134,6 @@ def safe_resources(value: Mapping | None) -> dict:
     return {k: v for k in RESOURCES if (v := label(value.get(k))) is not None}
 
 
-def safe_argv(argv: list[str]) -> list[str]:
-    if not argv or not isinstance(argv[0], str): return []
-    program = argv[0][:4096].replace('\\', '/').rsplit('/', 1)[-1] if len(argv[0]) <= 4096 else '<program hidden>'
-    program = label(program) or '<program hidden>'
-    # Arbitrary code, shell bodies and positional strings remain opaque even
-    # when the command policy trusts their executable prefix.
-    result = [program]
-    hide_next = False
-    for arg in argv[1:33]:
-        if not isinstance(arg, str): result.append('<hidden>'); continue
-        if hide_next: result.append('<hidden>'); hide_next = False; continue
-        if arg in ('-c', '-Command', '-EncodedCommand', '/c', '/C'):
-            result.append(arg); hide_next = True
-        elif re.fullmatch(r'--[a-zA-Z][a-zA-Z0-9-]{0,40}', arg):
-            result.append(arg); hide_next = True
-        elif arg in ('--version', '-V', '-q', '--help', 'status', 'diff', 'log'):
-            result.append(arg)
-        else: result.append('<hidden>')
-    if len(argv) > 33: result.append('<arguments truncated>')
-    return result
-
-
 @dataclass(frozen=True)
 class OperationContext:
     producer_id: str

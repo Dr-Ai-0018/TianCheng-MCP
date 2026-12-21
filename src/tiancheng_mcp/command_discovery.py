@@ -7,21 +7,8 @@ from pathlib import Path
 import shutil
 import sys
 
+from .agent_adapters import DiscoveryContext
 from .security import WorkspaceSecurityError
-
-
-def _desktop_codex_roots() -> tuple[Path, ...]:
-    """Install roots of the Codex Desktop app's private, versioned builds."""
-    roots: list[Path] = []
-    for name in ("LOCALAPPDATA", "APPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
-        base = os.environ.get(name)
-        if not base:
-            continue
-        try:
-            roots.append((Path(base) / "OpenAI" / "Codex").resolve())
-        except OSError:
-            continue
-    return tuple(roots)
 
 
 def discover_shell_commands(workspace: Path) -> dict[str, list[str]]:
@@ -56,27 +43,11 @@ def discover_exec_commands(workspace: Path) -> dict[str, list[str]]:
             candidate = Path(command_file).resolve().parent / "node_modules/npm/bin" / script_name
             if candidate.is_file():
                 discovered[name] = [*node, str(candidate)]
-    # Require the npm-managed launcher.  It supplies
-    # CODEX_MANAGED_PACKAGE_ROOT so the native runtime resolves its own
-    # codex-resources (sandbox setup helper and command runner). Keep this
-    # service's launcher selection stable when Desktop updates change PATH.
-    # Different build numbers alone do not establish marker incompatibility
-    # or prevent CLI/Desktop coexistence; setup also depends on home state.
-    codex_executable = shutil.which("codex") or shutil.which("codex.exe")
-    if codex_executable:
-        codex_path = Path(codex_executable).resolve()
-        from_desktop = any(
-            codex_path.is_relative_to(root) for root in _desktop_codex_roots()
-        )
-        if from_desktop:
-            pass  # Never mix a Desktop build with the npm-managed release.
-        elif codex_path.suffix.casefold() in {".cmd", ".ps1"}:
-            codex_script = codex_path.parent / "node_modules/@openai/codex/bin/codex.js"
-            node = discovered.get("node")
-            if node and codex_script.is_file():
-                discovered["codex"] = [*node, str(codex_script)]
-        elif os.name != "nt":
-            discovered["codex"] = [str(codex_path)]
+    # Agent CLIs that ordinary run_command also exposes; each provider owns
+    # how its launcher is found (see its adapter's ``discover_command``).
+    from .providers import discover_commands
+
+    discovered.update(discover_commands(DiscoveryContext(workspace, node=discovered.get("node")), exec_builtin=True))
     for command in discovered.values():
         executable = Path(command[0]).resolve()
         try:

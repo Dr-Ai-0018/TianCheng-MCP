@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import time
@@ -194,6 +195,45 @@ def test_codex_discovery_uses_the_npm_managed_launcher(
     codex = service._exec_commands["codex"]
     assert codex[0] == str(node.resolve())
     assert codex[1].endswith("codex.js")
+
+
+def _standalone_codex_package(root: Path, *, resources: bool = True) -> Path:
+    executable = _touch(root / "bin/codex.exe")
+    if resources:
+        (root / "codex-resources").mkdir(parents=True)
+    (root / "codex-package.json").write_text(
+        json.dumps({"entrypoint": "bin/codex.exe", "resourcesDir": "codex-resources"}),
+        encoding="utf-8",
+    )
+    return executable
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows standalone launcher discovery")
+def test_codex_discovery_uses_the_standalone_installed_cli(
+    monkeypatch: pytest.MonkeyPatch, workspace: Path, tmp_path: Path
+) -> None:
+    executable = _standalone_codex_package(
+        tmp_path / "home/.codex/packages/standalone/releases/0.177.4-x86_64-pc-windows-msvc"
+    )
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData/Local"))
+    monkeypatch.setattr(shutil, "which", _fake_which({"codex": str(executable)}))
+
+    service = TianChengService(workspace, tmp_path / "audit", allow_exec=True)
+
+    assert service._exec_commands["codex"] == [str(executable.resolve())]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows standalone launcher discovery")
+def test_codex_discovery_refuses_a_standalone_package_without_resources(
+    monkeypatch: pytest.MonkeyPatch, workspace: Path, tmp_path: Path
+) -> None:
+    executable = _standalone_codex_package(tmp_path / "package", resources=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData/Local"))
+    monkeypatch.setattr(shutil, "which", _fake_which({"codex": str(executable)}))
+
+    service = TianChengService(workspace, tmp_path / "audit", allow_exec=True)
+
+    assert "codex" not in service._exec_commands
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows desktop launcher discovery")

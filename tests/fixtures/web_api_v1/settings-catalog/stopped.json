@@ -1,0 +1,825 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_ce5e430aea491da9bea21978d93f9aee",
+  "server_revision": "srv_1ec83f35033d687e81af2f85d5557db4",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "categories": [
+      {
+        "category_id": "connection",
+        "label": "连接与实例",
+        "description": "工作区、健康检查、代理与 Tunnel 客户端"
+      },
+      {
+        "category_id": "agent",
+        "label": "Agent 与模型",
+        "description": "Agent Profile、网络模式"
+      },
+      {
+        "category_id": "execution",
+        "label": "权限与执行",
+        "description": "命令规则、执行环境"
+      },
+      {
+        "category_id": "media",
+        "label": "文件与媒体",
+        "description": "图片、导出、附件导入"
+      },
+      {
+        "category_id": "records",
+        "label": "记录与恢复",
+        "description": "执行记录、持久化、保留期与容量"
+      },
+      {
+        "category_id": "diagnostics",
+        "label": "高级与诊断",
+        "description": "版本、诊断包"
+      }
+    ],
+    "settings": [
+      {
+        "id": "instance.workspace",
+        "category": "connection",
+        "label": "工作区",
+        "scope": "service_instance",
+        "value_type": "path",
+        "configured_value": {
+          "value": "D:\\Projects\\demo-app",
+          "display": "D:\\Projects\\demo-app"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": "D:\\Projects\\demo-app",
+          "display": "D:\\Projects\\demo-app"
+        },
+        "next_start_value": {
+          "value": "D:\\Projects\\demo-app",
+          "display": "D:\\Projects\\demo-app"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "local_config",
+          "label": "本机配置"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "high",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": "D:\\Projects\\demo-app",
+          "display": "D:\\Projects\\demo-app"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "服务实例允许触达的主工作区；不会扩大外部目录授权。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "instance.interactiveTimeoutSeconds",
+        "category": "connection",
+        "label": "交互等待上限",
+        "scope": "service_instance",
+        "value_type": "duration_seconds",
+        "configured_value": {
+          "value": 75,
+          "display": "75 s"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": 75,
+          "display": "75 s"
+        },
+        "next_start_value": {
+          "value": 75,
+          "display": "75 s"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "defaults",
+          "label": "内置默认"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "medium",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": 75,
+          "display": "75 s"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "只控制等待多久转为后台句柄，不是 Agent 或图片处理的执行上限。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "instance.healthBaseUrl",
+        "category": "connection",
+        "label": "健康检查地址",
+        "scope": "service_instance",
+        "value_type": "url",
+        "configured_value": {
+          "value": "http://127.0.0.1:8080",
+          "display": "http://127.0.0.1:8080"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": "http://127.0.0.1:8080",
+          "display": "http://127.0.0.1:8080"
+        },
+        "next_start_value": {
+          "value": "http://127.0.0.1:8080",
+          "display": "http://127.0.0.1:8080"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "defaults",
+          "label": "内置默认"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "low",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": "http://127.0.0.1:8080",
+          "display": "http://127.0.0.1:8080"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "启动器探测本机服务的地址，不代表远程链路已通过验收。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "connection.proxy.https",
+        "category": "connection",
+        "label": "HTTPS 出站代理",
+        "scope": "host",
+        "value_type": "secret",
+        "configured_value": {
+          "value": null,
+          "display": "已设置（值隐藏）"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": null,
+          "display": "已设置（值隐藏）"
+        },
+        "next_start_value": {
+          "value": null,
+          "display": "已设置（值隐藏）"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "local_config",
+          "label": "本机配置"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "high",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": null,
+        "legacy_entry": "P → 2",
+        "redacted": true,
+        "validation_errors": [],
+        "explanation": "凭据不会进入设置目录；运行实例需重启后读取新的代理。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "agent.proxy.mode",
+        "category": "agent",
+        "label": "Agent 网络模式",
+        "scope": "agent_profile",
+        "value_type": "enum",
+        "configured_value": {
+          "value": "selective",
+          "display": "selective"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": "off",
+          "display": "off"
+        },
+        "next_start_value": {
+          "value": "selective",
+          "display": "selective"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "local_config",
+          "label": "本机配置"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "new_session",
+        "restart_required": false,
+        "affects_existing_runs": false,
+        "risk": "high",
+        "depends_on": [
+          "connection.proxy.https"
+        ],
+        "prerequisites": [
+          "需要先配置 HTTPS 出站代理"
+        ],
+        "affects": [],
+        "reset_target": {
+          "value": "off",
+          "display": "off"
+        },
+        "legacy_entry": "P → 4",
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "控制是否把已配置的出站代理注入新 Agent session；已存在的 session 不变。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "execution.environment.mode",
+        "category": "execution",
+        "label": "普通命令环境等级",
+        "scope": "service_instance",
+        "value_type": "enum",
+        "configured_value": {
+          "value": "basic",
+          "display": "basic"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": "basic",
+          "display": "basic"
+        },
+        "next_start_value": {
+          "value": "basic",
+          "display": "basic"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "defaults",
+          "label": "内置默认"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "high",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": "basic",
+          "display": "basic"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "只影响普通命令子进程环境；不改变 SAFE/DEV、Agent 凭据或 OS 隔离。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "execution.command_policy.preset",
+        "category": "execution",
+        "label": "命令预设",
+        "scope": "service_instance",
+        "value_type": "enum",
+        "configured_value": {
+          "value": "elevated",
+          "display": "elevated"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": "balanced",
+          "display": "balanced"
+        },
+        "next_start_value": {
+          "value": "elevated",
+          "display": "elevated"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "policy_file",
+          "label": "命令策略本机覆盖"
+        },
+        "precedence": [
+          "policy_file",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "high",
+        "depends_on": [
+          "connection.profile.allow_exec"
+        ],
+        "prerequisites": [
+          "需要服务以 DEV（allow_exec）启动"
+        ],
+        "affects": [],
+        "reset_target": {
+          "value": "balanced",
+          "display": "balanced"
+        },
+        "legacy_entry": "C",
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "运行实例保持旧的策略快照，重启后读取新预设。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "media.images",
+        "category": "media",
+        "label": "图片读取",
+        "scope": "service_instance",
+        "value_type": "bool",
+        "configured_value": {
+          "value": true,
+          "display": "开启"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": true,
+          "display": "开启"
+        },
+        "next_start_value": {
+          "value": true,
+          "display": "开启"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "defaults",
+          "label": "内置默认"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "medium",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": true,
+          "display": "开启"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "是否注册图片读取能力；预算和取消机制仍单独生效。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "media.attachments.mode",
+        "category": "media",
+        "label": "附件下载模式",
+        "scope": "service_instance",
+        "value_type": "enum",
+        "configured_value": {
+          "value": "direct",
+          "display": "直连"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": "off",
+          "display": "关闭"
+        },
+        "next_start_value": {
+          "value": "direct",
+          "display": "直连"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "local_config",
+          "label": "本机配置"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "high",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": "off",
+          "display": "关闭"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "附件导入的传输方式；主机白名单和客户端链路另行校验。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "media.exports",
+        "category": "media",
+        "label": "原文件导出",
+        "scope": "service_instance",
+        "value_type": "bool",
+        "configured_value": {
+          "value": false,
+          "display": "关闭"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": false,
+          "display": "关闭"
+        },
+        "next_start_value": {
+          "value": false,
+          "display": "关闭"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "defaults",
+          "label": "内置默认"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "high",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": false,
+          "display": "关闭"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "实验性文件导出能力；开启不代表真实客户端已完成下载验收。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "records.observability.mode",
+        "category": "records",
+        "label": "执行记录捕获模式",
+        "scope": "service_instance",
+        "value_type": "enum",
+        "configured_value": {
+          "value": "summary",
+          "display": "摘要"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": "summary",
+          "display": "摘要"
+        },
+        "next_start_value": {
+          "value": "summary",
+          "display": "摘要"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "local_config",
+          "label": "本机配置"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "medium",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": "summary",
+          "display": "摘要"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "决定持久记录捕获的详细程度；记录存在不等于防篡改或零丢失。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "records.persistence.enabled",
+        "category": "records",
+        "label": "任务持久化",
+        "scope": "service_instance",
+        "value_type": "bool",
+        "configured_value": {
+          "value": true,
+          "display": "开启"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": true,
+          "display": "开启"
+        },
+        "next_start_value": {
+          "value": true,
+          "display": "开启"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "local_config",
+          "label": "本机配置"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "medium",
+        "depends_on": [
+          "records.observability.mode"
+        ],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": true,
+          "display": "开启"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "只影响下次启动；不会自动恢复旧进程、审批或未确认请求。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "records.persistence.metadata_seconds",
+        "category": "records",
+        "label": "元数据保留期",
+        "scope": "service_instance",
+        "value_type": "duration_seconds",
+        "configured_value": {
+          "value": 604800,
+          "display": "7 天"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": 604800,
+          "display": "7 天"
+        },
+        "next_start_value": {
+          "value": 604800,
+          "display": "7 天"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "defaults",
+          "label": "内置默认"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "low",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": 604800,
+          "display": "7 天"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "超期记录在下次清理时删除。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      },
+      {
+        "id": "records.persistence.database_bytes",
+        "category": "records",
+        "label": "数据库容量上限",
+        "scope": "service_instance",
+        "value_type": "bytes",
+        "configured_value": {
+          "value": 134217728,
+          "display": "128 MiB"
+        },
+        "active_value": null,
+        "last_known_active_value": {
+          "value": 134217728,
+          "display": "128 MiB"
+        },
+        "next_start_value": {
+          "value": 134217728,
+          "display": "128 MiB"
+        },
+        "value_state": "runtime_unknown",
+        "source": {
+          "kind": "defaults",
+          "label": "内置默认"
+        },
+        "precedence": [
+          "local_config",
+          "defaults"
+        ],
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "affects_existing_runs": false,
+        "risk": "medium",
+        "depends_on": [],
+        "prerequisites": [],
+        "affects": [],
+        "reset_target": {
+          "value": 134217728,
+          "display": "128 MiB"
+        },
+        "legacy_entry": null,
+        "redacted": false,
+        "validation_errors": [],
+        "explanation": "超限时拒绝新任务，不静默丢弃进行中的记录。",
+        "platforms": [
+          "windows",
+          "linux"
+        ],
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "read_only_phase"
+        }
+      }
+    ],
+    "active_config": {
+      "state": "runtime_unknown",
+      "reason_code": "service_not_running",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "config_revision": "cfg_e3eb5b677deb310642b9638708ef180a"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    },
+    {
+      "code": "RUNTIME_UNKNOWN_ACTIVE",
+      "message": "服务未运行，当前生效值未知；下次启动值仍可查询。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

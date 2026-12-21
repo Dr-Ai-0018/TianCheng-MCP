@@ -9,8 +9,9 @@
 | Provider | 使用范围 |
 | --- | --- |
 | Codex | 受控 session/run、续跑、历史 attach；可选择人工审批 |
-| Claude | 受控文件工具；默认关闭 Bash，可信 Shell 需单独配置 |
-| Pi | 无工具单次推理；当前不能读写项目文件或续跑 |
+| Claude | `read-only` 只读文件工具；`workspace-write` 可改文件、跑命令（由 Claude 自己的 auto 模式逐条决定）；trusted-shell 预先放行全部命令；可选模型与推理强度、fork |
+| Pi | `read-only` 为无工具推理；`workspace-write` 用 Pi 自带的 read/bash/edit/write 工具；同一 session 内多轮续接，可从 Catalog attach 已有会话、fork；可选模型与思考等级 |
+| agy（Antigravity CLI） | `read-only` 为无工具推理；`workspace-write` 可在工作目录内改文件、在 agy 自带沙箱里跑命令；同一 session 内续接，可从 Catalog attach 已有会话，可 fork；可选模型与推理强度；逐条记录命令 |
 
 以 `workspace_info` 返回的实际 provider capabilities 和已注册 profile 为准。运行通常按 `agent_session(create)` → `agent_run(start)` → `events/result` → `close` 的顺序进行。结果需要独立核验，不能只采信 Agent 的完成声明。
 
@@ -22,6 +23,20 @@
 但不会作为 TianCheng 的别名返回。未声明的 provider 能力或选项会明确拒绝。
 
 ## 配置 Agent Profile
+
+在 tc / tc 菜单进入 **E → 8「管理 Agent profile」**。这里可查看、新增、编辑、启用/禁用、删除 profile，无需手改 JSON。主菜单 6 的 Profile 属于 Tunnel，和这里的 Agent profile 不同。
+
+新增时选择 Codex / Claude Code / Pi，填写 tc profile 名称和已有的原生配置名（Pi 填 provider/model），再选择本机登录态或环境变量认证。环境变量认证只填写 Key 的变量名，不输入 Key 值；表单可以保留已有路由，或同时配置来源顺序、是否进入 MCP、是否注入当前 Agent。共享变量的其他 Agent 目标会保留，但修改来源或 MCP 开关会影响使用同一变量的 profile。
+
+Codex 的变量名会从所选 home 的基础配置与原生 profile 配置中识别：只取当前 `model_provider` 对应的 `env_key`、`env_http_headers` 声明，不导入其他 provider 的变量或明文 header。新建时自动填作默认值，编辑时优先保留现有绑定。可手动覆盖，也可用逗号填写多个变量；首项是主 Key，其余由独立变量路由注入。选择 configure 时，本次来源与目标用于所填的所有变量；keep 保留各变量已有规则。变量名之外的 Key 值不会被保存到 profile。
+
+例如已有原生 `examplepool` 配置与 `EXAMPLEPOOL_API_KEY` 时：选择新增，tc 名称填 `codex-examplepool`、provider 填 `codex`、原生名称填 `examplepool`、认证选 `env`、变量名填 `EXAMPLEPOOL_API_KEY`。若 N 菜单已保存正确路由，选择 `keep` 即可；否则选择 `configure`，Windows 来源可设为 `windows_user,dotenv,process`，MCP 选 `no`，当前 Agent 选 `yes`。确认保存后重启 MCP/Tunnel，再选择新 profile 创建 session。无需增加普通命令环境白名单。
+
+查看页区分本机注册/内置、启用状态、凭据可用性与是否投递。`cli_on_path` 只表示 PATH 检查，Pi 的专用入口、原生配置、登录态、DEV 权限和真实调用仍需分别确认；查看页不调用模型。显示的是 `next_start`，不会把保存成功当作运行中实例已加载。
+
+编辑保留未修改的高级选项，不支持隐式改名或更换 provider；需要时新增另一个 profile。更换凭据变量会移除旧变量对当前 profile 的路由引用。禁用保留注册及路由。删除会移除该 profile 的所有路由引用，保留其他目标和变量规则；即使两个目标都为空也不删除规则，避免恢复旧继承机制。内置 profile 的删除以禁用覆盖保存，避免自动恢复启用。
+
+profile 与变量路由采用联合保存，私有备份与回执位于 launcher 同目录的 `.runtime-config-history/`。正常失败会回滚；如进程中断，选择本页 6「恢复未完成保存」后重新检查。未恢复的保存会阻止启动配置加载；遇到外部修改冲突时停止恢复、保留备份，不覆盖外部内容。退出或取消表单不写文件，保存后不会自动重启或发起模型请求。
 
 Agent Profile 名称与 Codex CLI 自己的 config profile 是两层不同概念。服务器内置
 `codex-default` 与 `claude-default`，两者复用各自 CLI 已有登录态，不绑定私人 provider 或
@@ -61,11 +76,16 @@ Windows 上，选择 `require-existing` 的 profile 每次启动 run 前会检�
 `agent_session(create|attach)` 默认使用 `workspace-write`；只有显式传入
 `sandbox="read-only"` 才创建只读 session。
 
-`auth.mode="env"` 必须且只能绑定一个 `credential_env`；CLI 启动时从项目 `.env` 中只读取
+`auth.mode="env"` 必须且只能绑定一个 `credential_env`；CLI 启动时从选定 `.env` 中只读取
 这些明确声明的名称，并把值保存在 MCP 私有配置中。`auth.mode="existing-login"` 不允许同时
 声明 credential，只继承启动器允许的本机登录态目录/变量。启动 Agent 子进程时只注入当前
 profile 自己的 credential；不同 profile 的
 key 不会互相透传，`CONTROL_PLANE_API_KEY` 等未声明或受保护变量也不会进入 Agent 环境。
+本机 `environmentRouting` 可以为变量单独指定来源与 MCP/Agent 目标；显式规则优先于上述凭据绑定，
+也可为使用 `existing-login` 的 profile 注入所需业务变量。默认凭据来源由
+`credential_sources` 为所有 provider 统一配置，不按 provider 名称决定 Windows 用户环境兜底。
+规则只能指定已由宿主注册的 Agent profile 名称，不能由远程 session/run 覆盖。
+详见[变量路由配置](configuration.md#mcp-与-agent-的变量路由)。
 通用 DEV 命令的 `exec-env.allowlist`/`--pass-env` 机制与 Agent credential 相互独立。以后新增
 隔离 Agent 只需增加一条 profile 配置并准备对应 Codex home/config 与 `.env` key，无需修改
 Python registry 或 PowerShell 启动器。
@@ -90,6 +110,25 @@ Codex 不再展示固定的历史测试版本；兼容字段 `tested_cli_version
 `CODEX_HOME`，否则由 Codex 选择用户默认目录；独立 home 不保证机器级账户隔离。
 `state=succeeded` 仍表示 Provider 进程正常退出，`outcomes` 单独给出观测到的命令失败计数；
 没有命令事件、结果未知或输出丢失时不推断工具成功。任务产物仍需独立验收。
+
+**token 用量**：`agent_run` 的 inspect/result 带 `usage`，四家同一口径，每个 run 一份，随运行记录保存，tc 重启后历史 run 仍可查：
+
+| 字段 | 含义 |
+| --- | --- |
+| `input_tokens` | 全部输入，**含**缓存读和缓存写；缓存命中率 = `cache_read_tokens / input_tokens` |
+| `cache_read_tokens`、`cache_write_tokens` | 缓存读、写 |
+| `output_tokens` | 全部输出，含思考 |
+| `reasoning_tokens` | 输出里的思考部分 |
+| `model` | 实际运行的模型，取自 CLI 自己的报告或会话文件；请求的模型看运行结果里的 `options.model` |
+| `source`、`reports` | 原生来源、合计了几条原生记录 |
+
+CLI 没报的字段是 `null`，不当 0；一条都没报（例如进程启动就失败）则整个 `usage` 为 `null`。各家来源和换算：
+
+- Codex：`turn.completed.usage`，原生 `input_tokens` 已含缓存；exec JSON 不报模型名，tc 在这一轮结束时读 Codex 自己的会话文件（`<CODEX_HOME>/sessions/…/rollout-*-<会话 ID>.jsonl`，profile 配了 `codex_home` 就用它），取最后一条 `turn_context` 的 `model`；找不到或找到多个文件时为 `null`。人工审批通道（`manual_approval`）暂不采集，`usage` 为 `null`。
+- Claude：`result.usage`（本次进程合计），原生 `input_tokens` 不含缓存，tc 加上 `cache_read_input_tokens` 和 `cache_creation_input_tokens`；思考取 `output_tokens_details.thinking_tokens`。
+- Pi：每条 assistant 消息的 `usage` 相加（失败重试的那次调用也算，它同样消耗了 token），原生 `input` 不含 `cacheRead`/`cacheWrite`；`model` 写成 `provider/模型`。
+- agy：每步 `step_update.usage` 相加（同一步报两次只算一次）。agy 最后 `result` 里的用量是整段对话累计，不是本轮，tc 不用。原生输入不含缓存读；agy 不报缓存写（`null`）。只有给了 `--model`（profile 或 `options.model`）时 agy 才报模型名，否则 `model` 为 `null`。
+- 真实验收：`scripts/accept_usage_stdio.py`（四家各两轮续接；12-05 第二轮缓存命中率 Codex 0.78、Claude 0.989、Pi 0.873、agy 0.764）。
 这些诊断只保留白名单字段，不包含 prompt、完整 argv 或环境变量；会话结束前可通过 inspect/result 获取。
 通过授权和环境准备后，Agent 进程创建前后会向现有轮转审计日志写入 `agent_launch` 事件，
 使用同一个 `runtime_context.launch_id` 关联 `prepared`、`spawned` 或 `spawn_failed`。
@@ -103,9 +142,9 @@ Codex 不再展示固定的历史测试版本；兼容字段 `tested_cli_version
 `resolved_approval_policy=not_observed` 表示尚未观测实际策略。`approve_for_me` 自带
 workspace-write 选择，不再重复传 `-s`；与 `ask_for_approval=never` 同用时会明确拒绝。
 
-需要自动审查额外权限请求时，在 `agent_session(create)` 的 `codex_defaults` 中明确设置
+需要自动审查额外权限请求时，在 `agent_session(create)` 的 `options` 中明确设置
 `{"approve_for_me": true, "ask_for_approval": "on-request"}`，并选择 `sandbox=workspace-write`。
-这两个字段也可放入 `agent_run(start).codex_options`，仅覆盖当前运行。只设置
+这两个字段也可放入 `agent_run(start).options`，仅覆盖当前运行。只设置
 `ask_for_approval=on-request` 不会选择自动 reviewer。自动审查可以批准或拒绝请求，
 不等于关闭沙箱。需要由 MCP 调用方转交人工决定时，使用下方的显式人工审批模式。
 
@@ -116,7 +155,7 @@ workspace-write 选择，不再重复传 `-s`；与 `ask_for_approval=never` 同
 
 ## Codex 人工审批通道
 
-在 `agent_session(create).codex_defaults` 或 `agent_run(start).codex_options` 中设置
+在 `agent_session(create).options` 或 `agent_run(start).options` 中设置
 `manual_approval=true`，该轮通过原生 app-server stdio 启动，审批交给用户，保留会话的
 沙箱范围。与 `approve_for_me=true` 或 `ask_for_approval=never` 冲突时拒绝启动。
 普通调用继续使用原有 exec 路径；人工模式仅支持 `continue`（新会话或续接），第一版支持
@@ -142,8 +181,23 @@ model、reasoning_effort、route 和审批选项；不支持的选项/profile �
 选择人工模式；恢复默认路径则设置 `manual_approval=false`。这不是自动拒绝后的隐式放行。
 更新服务后，MCP 客户端需要重新获取工具 schema，才能显示新工具和 `manual_approval` 字段。
 
+## Claude Code 人工审批
+
+Claude 会话同样可设 `options.manual_approval=true`（会话默认或单次），只限 `workspace-write`，
+`read-only` 会报 "requires a workspace-write session"。这一轮 Claude 不用自己的 `auto` 模式，改用
+`default` 权限模式加 `--permission-prompt-tool stdio`：凡是 Claude 自己的规则没放行的编辑和命令，
+它都先通过 stdio 问 tc，tc 转成 `agent_approval` 申请交给调用方，用法与上面 Codex 的三步相同。
+申请的 `details` 是 Claude 原样给的 `tool_name`、`input`（如 Write 的路径和内容、命令原文）、
+`description` 和 `tool_use_id`，`method` 为 `can_use_tool`。决定：`accept` 按原输入放行；`decline`
+只拒这一次，Claude 会继续这一轮；`cancel` 拒绝并让 Claude 停止这一轮。五分钟没回复按 `cancel` 处理。
+内容超过 16 KiB、含疑似密钥或不能完整展示的申请直接 `cancel`，不交给调用方。
+Claude 认为安全的只读操作（读文件、`echo` 这类命令）不会来问，`count=0` 也正常。
+可与 `model`、`reasoning_effort`、`run_action: "fork"` 同用；trusted-shell profile 放行的 shell 命令不会来问。
+真实验收：`scripts/accept_claude_approvals_stdio.py`（Claude 2.1.321 上 10/10：写文件申请批准后文件写出，
+命令申请拒绝后命令没有执行）。
+
 `agent_session` 的
-`codex_defaults` 保存会话默认值，`agent_run(start)` 的 `codex_options` 可逐轮覆盖；设置为
+`options` 保存会话默认值，`agent_run(start)` 的 `options` 可逐轮覆盖；设置为
 `null` 可清除某个默认值。原生 `model`、`reasoning_effort`、有序 `config`、feature 开关、
 image/add-dir/output 路径、approval/search、OSS provider 以及其他 `codex exec` flags 均由
 结构化字段表达，不接受完整 command、argv、executable 或任意环境变量表。可选 `route` 只作用于当前 run，不会修改父进程、`.env` 或本机 Codex profile。
@@ -162,7 +216,7 @@ image/add-dir/output 路径、approval/search、OSS provider 以及其他 `codex
   "action": "start",
   "session_id": "sess_...",
   "prompt": "检查这个实现",
-  "codex_options": {
+  "options": {
     "model": "<MODEL>",
     "reasoning_effort": "high",
     "search": true
@@ -170,12 +224,30 @@ image/add-dir/output 路径、approval/search、OSS provider 以及其他 `codex
 }
 ```
 
-`codex_action` 支持 `continue`（新建或继续当前绑定）、`fork`（只 fork 当前明确绑定的 native
+> 参数改名（AG5 起）：`codex_defaults`、`codex_options` 改为 `options`，`codex_action` 改为 `run_action`；返回值同时给出新键 `options`、`run_action`。旧参数名和旧返回键作为别名保留到 0.22，新旧参数同时给出且值不同会报错。Codex 声明了全部选项和 fork/review，Pi 声明了 `model`、`model_provider`、`reasoning_effort` 和 fork（见“Pi 的支持范围”），Claude Code 声明了 `model`、`reasoning_effort` 和 fork，agy 声明了 `model`、`reasoning_effort` 和 fork（见下文）。未声明的字段会报 "Unknown … option fields"。
+
+`run_action` 支持 `continue`（新建或继续当前绑定）、`fork`（只 fork 当前明确绑定的 native
 session）和 `review`；review 可用 `review_uncommitted`、`review_base`、`review_commit`、
 `review_title`，三个 review target 互斥。`--last/--all` 不开放，避免绕过 Catalog/session
 绑定。危险的无沙箱与 hook-trust bypass 虽能被 schema 识别，但会明确拒绝；secret/env、
 provider endpoint、hook/plugin/MCP、sandbox/approval 等敏感 `-c` 根也不能借普通请求透传。
 `ephemeral` run 不会把 Codex 返回的临时 thread id 保存成后续 resume 绑定。
+
+**Claude Code fork**：`run_action: "fork"` 用 `--resume <id> --fork-session` 从当前绑定的对话复制出一段新对话并在上面跑这一轮，
+之后 session 绑定到新对话；原对话文件不变，仍可从 Catalog 另行 attach。session 还没有绑定原生对话时 fork 直接报错。
+原对话找不到时 Claude 报错退出，本轮为 `failed`，session 的绑定保持不变（tc 只认 Claude 启动事件里的会话 ID）。
+Claude 不支持 `review`。
+
+**Claude Code / agy 的模型与推理强度**：`options.model` 对应原生 `--model`，`options.reasoning_effort` 对应原生 `--effort`
+（两家都是 `low`、`medium`、`high`、`xhigh`、`max`），可以作为 `agent_session` 的会话默认值，也可以在 `agent_run` 单次覆盖，
+null 清除会话默认值；没给就不传，由 CLI 用自己的默认。只开放这两个字段，其他字段会被拒绝。
+
+- Claude：`model` 可写别名（`opus`、`sonnet`、`haiku`）或完整模型名。实际用的模型和推理强度都记在 Claude 自己的会话文件里。
+- agy：`model` 用 `agy models` 列出的名字，会替换 profile 的 `provider_profile`。带档位的名字（如 `gemini-4-neon-low`）只能配相同的
+  `--effort` 或不给；要用 `--effort` 选档位，写不带档位的名字（如 `gemini-4-neon`）。档位不一致时 agy 自己报
+  "conflicts with --effort"，本轮为 `failed`，tc 不预先拦。agy 不报告推理强度。
+- 两家实际运行的模型都记在本轮 `thread_started` 事件的 `data.model` 里，取自 CLI 自己的启动事件。
+- 真实验收：`scripts/accept_model_effort_stdio.py`（Claude 2.1.321 12/12，agy 1.5.25 13/13）。
 
 `agent_run(action="start")` 可用 `max_runtime_seconds` 设置当前 run 的硬生命周期。省略时采用
 日常推荐的 `3600` 秒（1 小时）；允许范围为 `1..10800` 秒，最长 3 小时。到达上限后服务端
@@ -190,7 +262,7 @@ provider endpoint、hook/plugin/MCP、sandbox/approval 等敏感 `-c` 根也不�
 完全分离，只接受本地 `config/agent-sources.json` 中已验证的 `catalog-read` 根；MCP 工具没有
 新增/编辑 source 的参数。索引只持久化 provider、native session id、时间、受控 cwd 显示和
 安全 fallback title，不保存 prompt、reasoning、tool output 或 transcript 正文。默认仍没有
-真实 source；TUI 只探测固定 `.codex/sessions` / `.claude/projects` 候选，用户输入 `ADD`
+真实 source；TUI 只探测固定 `.codex/sessions` / `.claude/projects` / `.gemini/antigravity-cli` 候选，用户输入 `ADD`
 确认后才写入 local-only policy，MCP 端仍不能新增或扩大 source。
 
 刷新按确定顺序保存检查点，文件数量、字节或时间预算耗尽时，下次调用继续推进；重启服务也保留进度。
@@ -200,6 +272,17 @@ provider endpoint、hook/plugin/MCP、sandbox/approval 等敏感 `-c` 根也不�
 单文件超过 `max_file_bytes` 或 `max_scan_bytes` 会明确记录为 `oversized` 或 `scan-oversized`，提高相应预算
 后重新尝试。Catalog 只读取既有受限 metadata，不读取完整 transcript 来弥补预算。
 
+agy 的 source 根必须是 `antigravity-cli` 目录。agy 每个会话一个 SQLite 文件（`conversations/<id>.db`，
+内含正文），Catalog 不打开这些文件，只取其大小、时间和文件身份；会话 ID 与工作目录来自
+`conversation_summaries.db` 的元数据列，标题、预览和摘要列从不读取。摘要库读不了时本次刷新标记为
+partial，已有索引保留；某个会话文件暂时读不到属性（权限、I/O 错误）也按 partial 处理，不会被当作已删除。
+摘要库先复制到私有临时目录再读，不会在 agy 目录里留下新文件。
+每次刷新按稳定会话 ID 续扫最多 `max_files` 条，完整无错的一轮结束后才清除失效记录。
+每页复制的摘要库和 WAL 合计受 `max_scan_bytes` 限制，超限时保留旧索引并返回 partial。
+复制、查询和处理记录期间检查 `max_refresh_seconds` 和取消请求。取消不会提交本页进度。agy 记录可以 attach（`read-only` 或 `workspace-write`）：
+来源根必须就是 agy 自己的会话目录（`~/.gemini/antigravity-cli`），因为 agy 续接时只按会话 ID 从这里打开；
+attach 和之后每轮都复核会话文件身份，并重新查摘要库确认该会话仍在、工作目录未变，同样不读正文；会话文件变大不影响。
+
 当前实现在 DEV Profile 的 `agent_session` 增加 `attach`：调用方只能提交 Catalog 生成的
 `conversation_ref`，不能直接提交 native session id、thread id、`--last` 或历史文件路径。
 服务端重新验证 source/root/file identity、provider、session id 与历史 cwd；历史 cwd 必须位于
@@ -208,39 +291,142 @@ provider endpoint、hook/plugin/MCP、sandbox/approval 等敏感 `-c` 根也不�
 最小环境和 managed-process 限制。同一原生 JSONL 正常追加后可继续下一轮；source 被禁用、
 根或文件被替换、会话 id/cwd 绑定变化时立即 fail-closed。是否启用真实 source 由本机配置决定。
 
+**一段对话只对应一个会话（AG6 起）**：同一段原生对话已经有一个未关闭的 tc 会话时（包括 tc 自己新建、跑出这段对话的会话，以及重启后存盘里的会话），
+再 attach 会直接返回原来的会话，返回值里 `reused: true`；新建时为 `false`。如果这次请求的 profile、sandbox、代理或显式传入的 `options`
+与原会话不同，attach 直接报错并给出原会话 id，不会悄悄换权限；要换设置，先关闭原会话再接。关闭后再接会新建会话。
+同一段对话同一时间只跑一条指令，上一条没结束时新指令直接报错 `already running <run_id>`，不排队；升级前留下的、指向同一段对话的多个会话也一样受限。
+新会话首轮尚未登记原生 ID 时，Catalog 可能已发现这段对话，此时 attach 仍可能创建另一条绑定。
+其他已知限制包括不同历史根的相同原生 ID 可能导致 attach 复用另一历史根的绑定、暂时无法加载的存盘绑定可能导致 attach 新建会话，以及 MCP 将显式传入的 `null` 视为省略。
+
+显式传入 `options={}` 表示要求空选项。重启后重送相同的序列选项也能复用已有会话。
+
+**对话在 tc 外面被改过时会提醒**。对从 Catalog attach 的会话，tc 每轮结束并回收进程后尽力记下对话文件的大小和修改时间。标记失败时仍会保存运行结果。
+下一轮开始复核时如果文件变了（比如在 tc 外面直接用 CLI 续接过），这一轮照常运行，但 `agent_run` 的启动和查询结果里会带
+`conversation_changed_outside: true` 和一句 `warning`。重启后查询该轮结果仍可看到提醒，再次 attach 返回原会话时也会提示检测到的外部改动。tc 自己跑出来的追加不算外部改动。
+tc 新建的会话在第一次从 Catalog 接入（返回原会话）之后开始检测，工作目录与接入记录不一致时不检测；某一轮进行中在外面做的改动会被当成这一轮自己的输出，不提醒。
+
 ## Pi 的支持范围
 
 Pi Coding Agent 可通过服务端 v3 `agent-profiles.json` 显式注册。profile 的 `pi.provider`、
-`pi.model` 和 `auth.credential_env` 由宿主固定；本机 launcher 可用 `piCliEntry` 指定
-工作区外的绝对 `cli.js` 路径，服务用受信 Node 启动它。MCP 调用方只能选择 profile，
-不能指定入口、模型或密钥。当前 Pi 仅支持 `read-only` 会话中的**无工具单次推理**：
-固定关闭文件/命令工具、extensions、context files、skills 和 session 保存；不支持续接、
-历史 attach、Catalog discover，也不能读写项目文件。`read-only` 在这里是现有会话档位名称，
-并不表示 Pi 已拥有受隔离的只读文件工具。Windows 文件工具需要额外的进程级隔离与越界验收，
-尚未开放。长生成过程会发出稀疏状态事件，不转发中途正文或思考内容。
+`pi.model` 是默认路由，`auth.credential_env` 由宿主固定；本机 launcher 可用 `piCliEntry` 指定
+工作区外的绝对 `cli.js` 路径，服务用受信 Node 启动它。MCP 调用方不能指定入口或密钥，
+但可以用运行选项换模型和思考等级（见下文“模型与思考等级”）。`read-only` 是**无工具推理**（`--no-tools`）；`workspace-write` 不加 `--no-tools`，
+用 Pi 自带的默认工具（read、bash、edit、write），能读写文件、跑命令。Pi 没有自己的沙箱和权限确认，
+工具以宿主用户身份运行，能碰到什么由 Pi 自己决定；tc 只记录每条命令（见下文“命令审计”）。
+两种档位都关闭 extensions、context files 和 skills。
+
+**历史 Catalog 与 attach**：Pi 把每段对话存成 `<agent-dir>/sessions/<编码后的工作目录>/<时间>_<uuid>.jsonl`，
+`<agent-dir>` 默认 `~/.pi/agent`，可用 `PI_CODING_AGENT_DIR` 改。在 `config/agent-sources.json` 登记这个
+`sessions` 目录（`agent_admin add --provider pi`）后，Catalog 只读每个文件开头的会话头（ID、工作目录、时间）和
+`session_info` 名称做标题，不读对话正文，也不读 fork 文件里指向父对话的路径。文件名里的 ID 和会话头不一致的文件不收录。
+attach 后在对话原来的工作目录里用 `--session <id>` 续接，规则和 tc 自己建的会话一样。
+没用 `--session-dir` / `PI_CODING_AGENT_SESSION_DIR` 改过存储位置的对话才在这里。
+
+**fork**：`run_action: "fork"` 用 `--fork <id>` 从当前绑定的对话复制出一段新对话（原文件不变），会话随后绑定新 ID；
+没有绑定时直接报错。Pi 找不到原对话时报错退出，本轮 `failed`。
+
+**模型与思考等级**：`options` 接受 `model`、`model_provider`、`reasoning_effort` 三项，可在
+`agent_session` 创建时设为会话默认值，也可在 `agent_run` 单次覆盖（null 表示本次清掉该默认值）：
+
+- `reasoning_effort` 对应 Pi 的 `--thinking`：`off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`，
+  Pi 按它配置里的模型能力自动截断（没标 `reasoning` 的模型一律 `off`）。上游接口还可能只认其中几档，
+  例如某些模型拒绝 `minimal`，这时 Pi 报 400、本轮 `failed`。不给时不传，由 Pi 自己决定。
+- 给了 `model_provider`：`--provider <它> --model <model 或 profile 的模型>`。
+- 没给 `model_provider`、`model` 写成 `provider/id`（如 `bnuapi/qwen4-35b-a3b`）：只传 `--model`，由 Pi 自己解析 provider。
+  不能再加 `--provider`，否则 Pi 会把整串当成那个 provider 下的自定义模型 id。
+- 只写 id：沿用 profile 的 provider。id 本身带斜杠（如 `Qwen/Qwen3.8-27B-FP8`）时请同时给 `model_provider`。
+
+选项不管凭据。换到别的 provider 时，它的 key 要么写在 Pi 自己的配置里，要么经 tc 的 `environmentRouting`
+路由给这个 profile（例如 provider 的 `apiKey` 写成 `$BNU_API_KEY`，就要把 `BNU_API_KEY` 路由给 `pi-qwen`），
+否则 Pi 报 "No API key found" 退出，本轮 `failed`。实际用的模型和思考等级以 Pi 自己会话文件里的记录为准
+（`model_change`、`thinking_level_change`、回答消息的 provider/model）。
+
+**命令审计**：Pi 的 `bash` / `powershell` 工具每次调用记 `command_started`（脱敏截断的命令原文）和
+`command_completed`（状态、退出码，取自 Pi 结果里的 `exit_code`），不记输出；`outcomes.commands` 按此计数。
+
+**多轮续接**：同一 session 的第一轮从 Pi 输出的会话头记下原生会话 ID，后续轮用 `--session <id>` 打开同一段对话。
+Pi 会像平常一样把对话存到自己的 `~/.pi/agent/sessions/` 下（按工作目录分文件夹）。续接时找不到这段对话，Pi 直接报错退出，
+本轮为 `failed`，不会悄悄新开一段；Pi 返回的会话 ID 和要求的不一致时本轮也判为 `failed`。
+不用 `--session-id`，因为它找不到对话时会用同一个 ID 新建，丢失上下文却看不出来。
+如果同一 ID 的对话只存在于别的工作目录下，Pi 会在终端里询问是否分叉；headless 下没有输入，本轮会一直等到运行超时。
+正常使用不会出现这种情况（session 的工作目录固定）。长生成过程会发出稀疏状态事件，不转发中途正文或思考内容。
+已验证官方发行版 1.5.2（`tested_cli_version`）。1.x 遇到模型请求失败会自动重试：每次失败记一条状态事件，
+重试后仍没有回答则本轮为 `failed`，不会把中途的 `agent_end` 当成完成。
 公开示例使用占位 provider/model/key，不包含本机入口或凭据值。
 离线 WSL/bubblewrap 文件隔离探针位于 `scripts/probe_pi_wsl_isolation.sh`，仅用于合成工作区
 边界验证；它不启动模型推理，也不改变当前 Pi profile 的文件权限。
+
+## agy 的支持范围
+
+宿主 PATH 上有原生 `agy.exe` 时，服务器自带 `agy-default` profile，使用 agy 自己的本机登录，
+不接受 env 凭据。本机 profile 可用 `provider_profile` 选择 agy 模型名（`local-default` 表示 agy 默认模型），调用方也可以用 `options.model` / `options.reasoning_effort` 按会话或单次选（见上文）。
+会话可选 `read-only`（无工具推理）或 `workspace-write`（默认，与 Codex、Claude 一致）。
+同一 session 的后续 run 用 `--conversation` 续接原会话；也可从 Catalog attach 已有的 agy 会话（见上文）。
+
+`run_action: "fork"`：agy 的 print 模式没有 fork 参数，tc 先起一个短命的 `agy acp`（agy 1.5.23 起自带的 ACP 服务），
+在本轮的工作目录和环境里发 `session/fork` 复制当前绑定的对话，拿到新会话 ID 后立即结束这个进程，再用 `--conversation <新 ID>`
+跑本轮。session 随后绑定新会话，原会话不变；没有绑定时直接报错，原会话不存在时报 "agy has no conversation…"。
+agy 打开的会话不是复制出来的那个时，本轮判 `failed`。
+
+agy 的 headless 模式默认是 Auto：会直接写工作区、执行命令、读取工作区外文件。因此每轮都附带一份
+只在本次生效、不落盘的设置。`read-only` 用 `strict` 工具权限，并逐类拒绝命令、沙箱外命令、读写文件、列目录、
+读网页和 MCP（agy 不支持通配拒绝）。网页搜索不受影响，它不接触本机。另外，只要有网页搜索以外的
+工具真的执行完成，或执行失败但原因不是权限拒绝（这时可能已经产生副作用），或 agy 报告提前结束
+（`finished_reason` 为超时、中断等，即使带了部分回答），或续接时 agy 返回了不同的会话 ID（agy 找不到会话时会静默新开一个），这一轮
+直接判为 `failed`。这是 agy 自己的权限层，**不是**操作系统隔离；agy 会自动更新，新版本加入的
+工具不一定在拒绝名单内，所以由失败判定兜底。
+
+`workspace-write` 用 agy 自己的终端沙箱（`--sandbox`，需 Windows 11 24H2 及以上）和 `accept-edits` 模式：
+- 文件工具只能读写工作目录；工作区外文件访问关闭。
+- 命令在沙箱里跑，可写的只有工作目录（和系统临时目录）；要离开沙箱的命令需要批准，headless 下一律拒绝。
+  不用 Auto 模式，因为 Auto 会自己审批离开沙箱的命令。
+- tiancheng-mcp 程序目录（含 `config/`、`state/`、`.env`）对工具和沙箱命令都拒绝读取；工作目录不能放在这个目录里面，否则直接报错。
+- 读网页、执行网页和 MCP 仍然关闭，网页搜索不受影响。
+- 读写文件、列目录、命令和网页搜索以外的工具真的执行完成时，这一轮判为 `failed`。
+- 每条 `run_command` 记 `command_started`（脱敏、截断的命令原文）和 `command_completed`（状态、退出码，取自 agy 输出开头的
+  "Command exited with code N."），按 agy 的步骤号配对（`item_id` 为 `step-N`），不记输出；被权限拒绝的命令记为 `failed`
+  （`reason: denied`）。注意 agy 沙箱里的退出码不一定是命令原样的：实测 `cmd /c exit 3` 报 1。
+
+沙箱会读到用户目录以外的其他文件夹（agy 沙箱的默认行为），但写不了。同样这是 agy 自己的权限层，不是 tc 的操作系统隔离。
+agy 沙箱会在工作目录上加一条自己的 AppContainer 访问规则，这是 agy 的正常行为。
+
+工具拒绝挡不住 agy 启动时自己加载的内容：用户全局 `GEMINI.md`，以及从工作目录往上到仓库根的
+`GEMINI.md` / `AGENTS.md` 规则文件，会作为指令进入模型上下文；已启用的 agy 插件和配置的 MCP 服务器
+也会在启动时初始化。所以 `read-only` 下“不能读写项目文件”指的是 agy 不能用工具去读写，规则文件内容仍会发给 agy
+的模型；agy 没有关闭这项加载的设置。不希望规则文件外发时，把 session 的工作目录放在不含这些文件的目录。已验证版本见
+`tested_cli_version`（1.5.14）；fork 和命令记录在 1.5.25 上验收（`scripts/accept_agy_fork_stdio.py`）。
 
 ## Claude 的支持范围
 
 当前实现提供服务器自有 `claude-default` adapter/profile。Claude Code 只在 agent runtime 的
 独立 executable registry 中注册，不会因此成为任意 `run_command`。固定命令使用
 `claude -p --output-format stream-json --verbose --safe-mode --restricted --no-chrome
---strict-mcp-config --disable-slash-commands`：`read-only` 只开放 Read/Glob/Grep，
-`workspace-write` 只增加 Edit/Write，不开放 Bash、PowerShell、任意 settings/agents/plugins、
-额外 MCP、`--add-dir` 或危险权限开关。新会话、同 session resume 与授权 Catalog history
+--strict-mcp-config --disable-slash-commands`：`read-only` 用 `plan` 模式、只开放 Read/Glob/Grep；
+`workspace-write` 用 Claude 自己的 `auto` 模式，再开放 Edit/Write 和 shell 工具（`Bash`、`PowerShell`），
+每条命令能不能跑由 Claude 自己判断，tc 只记录。不开放任意 settings/agents/plugins、额外 MCP、`--add-dir`。新会话、同 session resume 与授权 Catalog history
 attach 共用 Codex 已验证的进程、超时、取消、事件分页和 source binding 机制。凭据只进入明确绑定该凭据的 `auth.mode="env"` profile，不会自动透传给默认走本机登录态的
 `claude-default`。真实 CLI 验收应在本机按需执行，见 [开发说明](development.md)。
 
-Claude 命令执行可由宿主在 v2 `agent-profiles.json` 中为单独的 Claude profile 设置
-`"claude_command_mode": "trusted-shell"`；缺省 `off`，`claude-default` 保持无 Bash。
-该档位要求服务端开启命令执行、会话使用 `workspace-write`；外部工作目录还要求对应
+宿主还可以在 v2 `agent-profiles.json` 中为单独的 Claude profile 设置
+`"claude_command_mode": "trusted-shell"`（缺省 `off`）：在 `auto` 模式之外用 `--allowedTools` 预先放行全部 shell 命令，
+不再由 Claude 逐条判断。
+
+Claude 和 Pi 的 `workspace-write` 会话、以及 trusted-shell，都以宿主用户身份跑命令（`host_command_scope` 为 `host-user`）。
+这类会话要求服务端开启命令执行、会话使用 `workspace-write`；外部工作目录还要求对应
 access-policy 规则显式 `allow_exec=true`。会话创建及每轮启动都会核验，外部规则热重载撤销
 执行权限时会停止受影响的正在运行的会话。远程 `agent_session`/`agent_run` 无法覆盖该档位。
-`workspace_info`、会话及运行状态显示档位；在 Windows 原生环境中，`trusted-shell` 是
+`workspace_info`、会话及运行状态显示档位，通用字段 `host_command_scope` 为 `host-user` 时表示该会话可执行宿主命令（旧字段 `claude_command_mode`/`claude_command_scope` 保留到 0.22）；热重载结果里撤销的运行数为 `revoked_host_shell_runs`。在 Windows 原生环境中，`trusted-shell` 是
 以宿主用户身份执行命令，**不是**文件系统隔离。工作目录和路径白名单不能阻止 Bash 访问
-其他宿主可访问的路径。需要这个能力时应由宿主创建独立的 `claude-trusted` profile，按需选用。
+其他宿主可访问的路径。Codex 和 agy 的命令跑在它们自己的沙箱里，不在此列。
+
+trusted-shell 同时放行 `Bash` 和 `PowerShell`：Windows 上的 Claude 用 `PowerShell` 执行命令，没有 `Bash`；
+其他平台相反，Claude 会自动去掉本机没有的那个。（11-23 之前只放行 `Bash`，Windows 上这个档位实际跑不了命令。）
+
+**命令审计**：每条 shell 命令在运行事件里记两条：`command_started`（`data.command` 是脱敏并截断到 4 KB 的命令原文，
+`data.tool` 是 `Bash` 或 `PowerShell`）和 `command_completed`（`data.status` 为 `completed` / `failed` / `unknown`，
+`data.exit_code` 为退出码）。Claude 把非零退出都标为错误，所以成功记为退出码 0；被拒绝或没跑起来的命令记为 `failed`、退出码为空；
+被中断的记为 `unknown`。命令输出不进事件。运行结果的 `outcomes.commands` 按这些事件计数。
+这是按 Claude 自己报告的工具事件记录，不是操作系统层面的审计：不经 shell 工具的副作用（比如文件工具写文件）不在其中。
 
 ## 本机来源管理与验证
 

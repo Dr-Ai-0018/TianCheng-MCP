@@ -1,0 +1,488 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_d3846ba036a10daca56acb654c3a01a8",
+  "server_revision": "srv_1ec83f35033d687e81af2f85d5557db4",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "capability_catalog": [
+      {
+        "capability_id": "files",
+        "label": "工作区文件",
+        "description": "读取、写入、移动、回收与恢复",
+        "domain": "files",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "git_local",
+        "label": "本地 Git",
+        "description": "状态、差异、暂存、提交",
+        "domain": "git",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "git_remote",
+        "label": "远程 Git",
+        "description": "fetch / push，复用 Git 凭据管理器",
+        "domain": "git",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "commands",
+        "label": "普通命令",
+        "description": "运行名单内的程序或后台进程",
+        "domain": "commands",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "host_shell",
+        "label": "宿主 Shell",
+        "description": "pwsh / cmd / bash，以当前账户运行",
+        "domain": "commands",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "agent",
+        "label": "本地 Agent",
+        "description": "Codex / Claude / Pi 固定模板",
+        "domain": "agent",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "external_dirs",
+        "label": "外部目录",
+        "description": "工作区之外的路径",
+        "domain": "external_paths",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "command_network",
+        "label": "命令内的网络",
+        "description": "已开放命令能否联网",
+        "domain": "execution_environment",
+        "preset_dependent": true
+      },
+      {
+        "capability_id": "attachment_imports",
+        "label": "聊天附件导入",
+        "description": "从 HTTPS 主机下载到工作区",
+        "domain": "file_exchange",
+        "preset_dependent": false
+      },
+      {
+        "capability_id": "file_exports",
+        "label": "原文件导出",
+        "description": "把文件原样交给聊天",
+        "domain": "file_exchange",
+        "preset_dependent": false
+      }
+    ],
+    "presets": [
+      {
+        "preset_id": "safe",
+        "label": "安全",
+        "description": "工作区内改文件和本地 Git，不执行命令",
+        "fit": "第一次使用、保守查看",
+        "risk": "low",
+        "recommended": true,
+        "backend": {
+          "profile": "SAFE",
+          "command_preset": null,
+          "grants": false
+        },
+        "capabilities": {
+          "files": {
+            "level": "allowed",
+            "detail": "读写",
+            "setting_id": null
+          },
+          "git_local": {
+            "level": "allowed",
+            "detail": "本地查询与提交",
+            "setting_id": null
+          },
+          "git_remote": {
+            "level": "off",
+            "detail": null,
+            "setting_id": null
+          },
+          "commands": {
+            "level": "off",
+            "detail": null,
+            "setting_id": null
+          },
+          "host_shell": {
+            "level": "off",
+            "detail": null,
+            "setting_id": null
+          },
+          "agent": {
+            "level": "off",
+            "detail": null,
+            "setting_id": null
+          },
+          "external_dirs": {
+            "level": "off",
+            "detail": null,
+            "setting_id": null
+          },
+          "command_network": {
+            "level": "off",
+            "detail": "无命令",
+            "setting_id": null
+          },
+          "attachment_imports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.attachments.mode"
+          },
+          "file_exports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.exports"
+          }
+        },
+        "warnings": [
+          {
+            "code": "WORKSPACE_NOT_OS_SANDBOX",
+            "message": "工作区模式不是操作系统级沙箱。",
+            "field": null
+          }
+        ]
+      },
+      {
+        "preset_id": "workspace",
+        "label": "工作区",
+        "description": "加上受控命令、远程 Git 和本地 Agent",
+        "fit": "日常开发",
+        "risk": "medium",
+        "recommended": true,
+        "backend": {
+          "profile": "DEV",
+          "command_preset": "balanced",
+          "grants": false
+        },
+        "capabilities": {
+          "files": {
+            "level": "allowed",
+            "detail": "读写",
+            "setting_id": null
+          },
+          "git_local": {
+            "level": "allowed",
+            "detail": "本地",
+            "setting_id": null
+          },
+          "git_remote": {
+            "level": "allowed",
+            "detail": "复用本机凭据",
+            "setting_id": null
+          },
+          "commands": {
+            "level": "limited",
+            "detail": "balanced 名单，不限定参数模板",
+            "setting_id": null
+          },
+          "host_shell": {
+            "level": "off",
+            "detail": "未直接列入名单；已开放命令仍可启动 Shell",
+            "setting_id": null
+          },
+          "agent": {
+            "level": "allowed",
+            "detail": "固定模板；名单里的 codex 也能经普通命令直接运行，不受模板限制",
+            "setting_id": null
+          },
+          "external_dirs": {
+            "level": "off",
+            "detail": "无外部授权；已开放命令仍可访问",
+            "setting_id": null
+          },
+          "command_network": {
+            "level": "not_enforceable",
+            "detail": "不隔离",
+            "setting_id": null
+          },
+          "attachment_imports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.attachments.mode"
+          },
+          "file_exports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.exports"
+          }
+        },
+        "warnings": [
+          {
+            "code": "COMMAND_NETWORK_NOT_RESTRICTED",
+            "message": "命令内网络无法由路径白名单限制。",
+            "field": null
+          },
+          {
+            "code": "WORKSPACE_NOT_OS_SANDBOX",
+            "message": "工作区模式不是操作系统级沙箱。",
+            "field": null
+          }
+        ]
+      },
+      {
+        "preset_id": "controlled",
+        "label": "受控开发",
+        "description": "再允许逐次授权访问工作区外目录",
+        "fit": "熟悉项目的开发者",
+        "risk": "medium",
+        "recommended": false,
+        "backend": {
+          "profile": "DEV",
+          "command_preset": "balanced",
+          "grants": true
+        },
+        "capabilities": {
+          "files": {
+            "level": "allowed",
+            "detail": "读写",
+            "setting_id": null
+          },
+          "git_local": {
+            "level": "allowed",
+            "detail": "本地",
+            "setting_id": null
+          },
+          "git_remote": {
+            "level": "allowed",
+            "detail": "复用本机凭据",
+            "setting_id": null
+          },
+          "commands": {
+            "level": "limited",
+            "detail": "balanced 名单，不限定参数模板",
+            "setting_id": null
+          },
+          "host_shell": {
+            "level": "off",
+            "detail": "未直接列入名单；已开放命令仍可启动 Shell",
+            "setting_id": null
+          },
+          "agent": {
+            "level": "allowed",
+            "detail": "固定模板；名单里的 codex 也能经普通命令直接运行，不受模板限制",
+            "setting_id": null
+          },
+          "external_dirs": {
+            "level": "per_grant",
+            "detail": "也可按静态规则，可含执行",
+            "setting_id": null
+          },
+          "command_network": {
+            "level": "not_enforceable",
+            "detail": "不隔离",
+            "setting_id": null
+          },
+          "attachment_imports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.attachments.mode"
+          },
+          "file_exports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.exports"
+          }
+        },
+        "warnings": [
+          {
+            "code": "COMMAND_NETWORK_NOT_RESTRICTED",
+            "message": "命令内网络无法由路径白名单限制。",
+            "field": null
+          },
+          {
+            "code": "WORKSPACE_NOT_OS_SANDBOX",
+            "message": "工作区模式不是操作系统级沙箱。",
+            "field": null
+          }
+        ]
+      },
+      {
+        "preset_id": "expert",
+        "label": "专家",
+        "description": "使用 elevated 命令策略，包含高风险宿主 Shell；外部目录可逐次授权或按静态规则访问，可含执行",
+        "fit": "管理员与诊断",
+        "risk": "high",
+        "recommended": false,
+        "backend": {
+          "profile": "DEV",
+          "command_preset": "elevated",
+          "grants": true
+        },
+        "capabilities": {
+          "files": {
+            "level": "allowed",
+            "detail": "读写",
+            "setting_id": null
+          },
+          "git_local": {
+            "level": "allowed",
+            "detail": "本地",
+            "setting_id": null
+          },
+          "git_remote": {
+            "level": "allowed",
+            "detail": "复用本机凭据",
+            "setting_id": null
+          },
+          "commands": {
+            "level": "limited",
+            "detail": "elevated 名单，不限定参数模板",
+            "setting_id": null
+          },
+          "host_shell": {
+            "level": "high_risk",
+            "detail": "以 MCP 服务运行账户执行，无额外 Shell 确认",
+            "setting_id": null
+          },
+          "agent": {
+            "level": "allowed",
+            "detail": "固定模板；名单里的 codex 也能经普通命令直接运行，不受模板限制",
+            "setting_id": null
+          },
+          "external_dirs": {
+            "level": "per_grant",
+            "detail": "也可按静态规则，可含执行",
+            "setting_id": null
+          },
+          "command_network": {
+            "level": "not_enforceable",
+            "detail": "不隔离",
+            "setting_id": null
+          },
+          "attachment_imports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.attachments.mode"
+          },
+          "file_exports": {
+            "level": "independent",
+            "detail": "默认关",
+            "setting_id": "media.exports"
+          }
+        },
+        "warnings": [
+          {
+            "code": "HOST_SHELL_NOT_ISOLATED",
+            "message": "宿主 Shell 不受目录限制，没有操作系统级隔离。",
+            "field": null
+          },
+          {
+            "code": "COMMAND_NETWORK_NOT_RESTRICTED",
+            "message": "命令内网络无法由路径白名单限制。",
+            "field": null
+          }
+        ]
+      }
+    ],
+    "overrides": [
+      {
+        "override_id": "external_dirs",
+        "label": "允许外部目录授权",
+        "description": "工作区外的目录需逐次申请，你在本机批准",
+        "domain": "external_paths",
+        "risk": "medium",
+        "sets": {
+          "level": "per_grant",
+          "detail": "覆盖开启",
+          "setting_id": null
+        },
+        "setting_id": "connection.profile.allow_external_grants",
+        "expands_privilege": true,
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "privilege_expansion_blocked"
+        }
+      },
+      {
+        "override_id": "host_shell",
+        "label": "允许宿主 Shell",
+        "description": "需先开放命令执行（DEV）；再把命令预设改为 elevated，增加 pwsh / cmd / bash；没有操作系统沙箱",
+        "domain": "commands",
+        "risk": "high",
+        "sets": {
+          "level": "high_risk",
+          "detail": "elevated（覆盖）",
+          "setting_id": null
+        },
+        "setting_id": "execution.command_policy.preset",
+        "expands_privilege": true,
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "privilege_expansion_blocked"
+        }
+      },
+      {
+        "override_id": "attachment_imports",
+        "label": "开启聊天附件导入",
+        "description": "最大 32 MiB，仅限本机允许的 HTTPS 主机",
+        "domain": "file_exchange",
+        "risk": "medium",
+        "sets": {
+          "level": "allowed",
+          "detail": "覆盖开启",
+          "setting_id": null
+        },
+        "setting_id": "media.attachments.mode",
+        "expands_privilege": true,
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "privilege_expansion_blocked"
+        }
+      },
+      {
+        "override_id": "file_exports",
+        "label": "开启原文件导出（实验）",
+        "description": "导出内容会进入聊天记录",
+        "domain": "file_exchange",
+        "risk": "medium",
+        "sets": {
+          "level": "allowed",
+          "detail": "覆盖开启",
+          "setting_id": null
+        },
+        "setting_id": "media.exports",
+        "expands_privilege": true,
+        "commit": {
+          "catalog": true,
+          "prepare": false,
+          "commit": false,
+          "reason": "privilege_expansion_blocked"
+        }
+      }
+    ],
+    "state": {
+      "active_preset_id": null,
+      "next_start_preset_id": "workspace",
+      "value_state": "runtime_unknown",
+      "reason_code": "service_not_running"
+    },
+    "config_revision": "cfg_e3eb5b677deb310642b9638708ef180a"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    },
+    {
+      "code": "RUNTIME_UNKNOWN_ACTIVE",
+      "message": "服务未运行，当前生效值未知；下次启动值仍可查询。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

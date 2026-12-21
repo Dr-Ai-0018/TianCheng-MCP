@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_2e46a0d9ce29b0da9ebf259cbcf39c31",
+  "server_revision": "srv_d9e11428b5a84c4bdba4d14c230b6ffd",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "receipt_id": "rcpt_4099c0d16a5c3c7380e26dd85abf92a2",
+    "change_set_id": "chg_27321e07197e4d90d196e8ddec937344",
+    "origin": "settings",
+    "base_revision": "cfg_e3eb5b677deb310642b9638708ef180a",
+    "committed_revision": "cfg_cd7f02ba20ab68c34dd968368fd4b671",
+    "committed_at": "2026-10-26T00:29:40.000Z",
+    "changes": [
+      {
+        "setting_id": "records.persistence.metadata_seconds",
+        "label": "元数据保留期",
+        "before": {
+          "value": 604800,
+          "display": "7 天"
+        },
+        "after": {
+          "value": 1209600,
+          "display": "14 天"
+        },
+        "risk": "low",
+        "apply_mode": "next_start",
+        "restart_required": true,
+        "reason": null
+      }
+    ],
+    "changed_files_summary": [
+      {
+        "domain": "launcher",
+        "label": "启动配置",
+        "action": "updated"
+      }
+    ],
+    "backup_summary": {
+      "created": true,
+      "backup_id": "bk_01a36d78c558b284",
+      "retained_until": "2026-10-28T00:29:40.000Z"
+    },
+    "active_status": "pending_restart",
+    "next_start_status": "verified",
+    "pending_restart": true,
+    "partial_failure": null,
+    "rollback_available": true
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

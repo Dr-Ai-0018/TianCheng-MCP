@@ -197,7 +197,7 @@ Agent 的工作目录可以超出 `<WORKSPACE>`。白名单覆盖的任何目录
 - `external_*` 文件工具只在开启 external grants 时注册。只开热重载可以把目录写进白名单，
   但没有文件工具能操作它，只有 Agent 能用；要完整可用请使用 GRANTS 或 GRANTS+Exec Profile。
 - Codex 默认拒绝在非 git 仓库的目录中运行（`Not inside a trusted directory`）。确有需要时，
-  可在单次 `agent_run(start)` 的 `codex_options` 中明确设置
+  可在单次 `agent_run(start)` 的 `options` 中明确设置
   `skip_git_repo_check: true`；这只关闭 Codex 内层仓库检查，不会绕过 TianCheng 的 cwd、路径或
   access-policy 校验。Claude 不受这项 Codex 检查影响。
 

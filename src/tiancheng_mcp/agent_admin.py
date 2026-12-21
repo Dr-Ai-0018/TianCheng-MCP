@@ -24,14 +24,11 @@ from .agent_catalog import AgentCatalog
 from .agent_sources import AgentSourcePolicy
 from .catalog_storage import catalog_lock, database_group, ensure_quiescent, move_database_group, restore_group
 from .policy import AccessPolicy
+from .providers import catalog_provider_ids, command_name, default_profile_names, display_name, history_home
 from .service import TianChengService
 
 
-_PROVIDER_DEFAULTS = {
-    "codex": ("CODEX_HOME", ".codex", "sessions", "codex"),
-    "claude-code": ("CLAUDE_CONFIG_DIR", ".claude", "projects", "claude"),
-}
-_SMOKE_PROFILES = frozenset({"codex-default", "claude-default"})
+_SMOKE_PROFILES = frozenset(default_profile_names())
 _SMOKE_MARKER = "TIANCHENG_SMOKE_OK"
 
 
@@ -83,14 +80,15 @@ def discover_local_agents(
     env = os.environ if environment is None else environment
     home_path = Path(home) if home is not None else Path.home()
     providers: list[dict[str, Any]] = []
-    for provider, (env_name, default_dir, leaf, command) in _PROVIDER_DEFAULTS.items():
-        configured_home = env.get(env_name)
+    for provider in catalog_provider_ids():
+        command, history = command_name(provider), history_home(provider)
+        configured_home = env.get(history.env_name) if history.env_name else None
         provider_home = (
             Path(configured_home).expanduser()
             if configured_home and configured_home.strip()
-            else home_path / default_dir
+            else home_path / history.default_dir
         )
-        source_root = provider_home / leaf
+        source_root = provider_home / history.leaf
         probe = _probe_version(command) if probe_versions else {
             "available": bool(shutil.which(f"{command}.exe") or shutil.which(command)),
             "version": None,
@@ -98,7 +96,7 @@ def discover_local_agents(
         providers.append(
             {
                 "provider": provider,
-                "display_name": "Claude Code" if provider == "claude-code" else "Codex",
+                "display_name": display_name(provider),
                 "cli_available": probe["available"],
                 "cli_version": probe["version"],
                 "suggested_root": str(source_root),
@@ -387,7 +385,7 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser("validate")
     add = subparsers.add_parser("add")
     add.add_argument("--source-id", required=True)
-    add.add_argument("--provider", required=True, choices=sorted(_PROVIDER_DEFAULTS))
+    add.add_argument("--provider", required=True, choices=sorted(catalog_provider_ids()))
     add.add_argument("--root", required=True)
     enabled = subparsers.add_parser("set-enabled")
     enabled.add_argument("--source-id", required=True)

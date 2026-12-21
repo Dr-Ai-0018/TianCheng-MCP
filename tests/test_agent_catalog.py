@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from tiancheng_mcp import agent_catalog
+from tiancheng_mcp import agent_catalog, agent_catalog_metadata
 from tiancheng_mcp.agent_catalog import AgentCatalog
 from tiancheng_mcp.agent_sources import AgentSourcePolicy
 from tiancheng_mcp.jobs import JobCancelled
@@ -252,14 +252,14 @@ def test_catalog_migrates_pre_identity_schema_before_query(tmp_path: Path) -> No
 
 
 def test_catalog_file_identity_encodes_unsigned_windows_values_losslessly() -> None:
-    assert agent_catalog._sqlite_file_identity(0) == 0
-    assert agent_catalog._sqlite_file_identity((1 << 63) - 1) == (1 << 63) - 1
-    assert agent_catalog._sqlite_file_identity(1 << 63) == -(1 << 63)
-    assert agent_catalog._sqlite_file_identity((1 << 64) - 1) == -1
+    assert agent_catalog_metadata._sqlite_file_identity(0) == 0
+    assert agent_catalog_metadata._sqlite_file_identity((1 << 63) - 1) == (1 << 63) - 1
+    assert agent_catalog_metadata._sqlite_file_identity(1 << 63) == -(1 << 63)
+    assert agent_catalog_metadata._sqlite_file_identity((1 << 64) - 1) == -1
     with pytest.raises(
         agent_catalog.AgentCatalogError, match="unsupported_file_identity"
     ):
-        agent_catalog._sqlite_file_identity(1 << 64)
+        agent_catalog_metadata._sqlite_file_identity(1 << 64)
 
 
 def test_catalog_walk_error_is_partial_and_preserves_existing_rows(
@@ -437,7 +437,7 @@ def test_service_exposes_catalog_without_general_source_file_access(
     )
 
     providers = service.agent_catalog_providers()
-    assert providers["count"] == 2
+    assert providers["count"] == 4
     assert providers["providers"][0]["catalog_parser"] is True
     assert providers["providers"][0]["capabilities"]["discover"] is True
     sources = service.agent_catalog_sources()

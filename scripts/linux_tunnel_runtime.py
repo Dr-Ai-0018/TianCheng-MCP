@@ -132,10 +132,16 @@ def _command(config: dict[str, object], action: str) -> list[str]:
         from tiancheng_mcp.execution_environment import EnvironmentPolicy
         from tiancheng_mcp.media_config import MediaSettings
         environment = EnvironmentPolicy.parse(local.get('executionEnvironment'))
+        from tiancheng_mcp.environment_routing import RoutingPolicy
+        mcp.extend(['--environment-routing', json.dumps(RoutingPolicy.parse(local.get('environmentRouting')).document())])
         mcp.extend(['--exec-env-mode', environment.mode])
         for name in environment.allow: mcp.extend(['--pass-env', name])
         for name in environment.deny: mcp.extend(['--deny-env', name])
         mcp.extend(['--media-config', json.dumps(MediaSettings.parse(local.get('media')).document(), ensure_ascii=True)])
+        from tiancheng_mcp.runtime_state import PersistenceSettings
+        mcp.extend(['--persistence-config',json.dumps(PersistenceSettings.parse(local.get('persistence')).document())])
+        if state_directory := local.get('runtimeStateDirectory'):
+            mcp.extend(['--runtime-state-directory',str(state_directory)])
         if policy_path := local.get('commandPolicyPath'):
             from tiancheng_mcp.command_policy import trusted_path
             if not isinstance(policy_path, str): raise ValueError('commandPolicyPath must be a path string')

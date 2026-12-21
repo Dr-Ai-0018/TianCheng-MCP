@@ -11,9 +11,12 @@
 | [工具参考](tools.md) | 文件、Git、能力开关、大小和数量限制 |
 | [运行维护](operations.md) | 控制台、启停、恢复、连接 TTL 和审计日志 |
 | [后台任务与进程](jobs-and-processes.md) | job、常驻进程与 Agent run 的不同生命周期 |
+| [网页桥接](remote-bridge.md) | 不经 OpenAI Tunnel：GPT Work 模式经 frp + nginx 调用 tc，IP 临时批准加密钥 |
 | [本地 Agent](agents.md) | Profile、登录态、运行、审批和历史索引 |
 | [Linux 使用说明](linux.md) | 本地 stdio 和 Tunnel 运维入口 |
 | [开发说明](development.md) | 测试、构建与真实链路验收 |
+
+开发与验证步骤见 [开发说明](development.md)。
 
 ## 几个名字怎么理解
 

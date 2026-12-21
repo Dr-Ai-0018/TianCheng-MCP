@@ -1,4 +1,4 @@
-from .cli import main
+from .environment_bootstrap import main
 
 
 main()

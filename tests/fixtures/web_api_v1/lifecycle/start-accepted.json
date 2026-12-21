@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_1ac64752d89983eed24bbfe3ff0d779e",
+  "server_revision": "srv_1ec83f35033d687e81af2f85d5557db4",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "operation_id": "op_cced28c6dc3f99c2396a5eaad732bf6b",
+    "action": "start",
+    "state": "accepted",
+    "requested_at": "2026-10-26T00:02:20.000Z",
+    "finished_at": null,
+    "reason_code": null,
+    "generation_before": null,
+    "generation_after": null
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

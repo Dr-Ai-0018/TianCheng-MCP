@@ -254,16 +254,30 @@ class Controller:
         elif page=='key': summary='Key 私有文件 '+('存在，执行检查以验证格式/权限' if Path(self.admin.config['key_file']).is_file() else '未配置')
         elif page=='environment':
             from tiancheng_mcp.execution_environment import EnvironmentPolicy
-            summary=json.dumps(EnvironmentPolicy.parse(local.get('executionEnvironment')).document(),ensure_ascii=False)
+            from tiancheng_mcp.environment_routing import RoutingPolicy
+            summary=json.dumps({'commands':EnvironmentPolicy.parse(local.get('executionEnvironment')).document(),
+                                'routing':RoutingPolicy.parse(local.get('environmentRouting')).document()},ensure_ascii=False)
         elif page=='media':
             from tiancheng_mcp.media_config import MediaSettings
             summary=json.dumps(MediaSettings.parse(local.get('media')).document(),ensure_ascii=False)
+        elif page=='persistence':
+            from tiancheng_mcp.runtime_state import PersistenceSettings
+            summary=json.dumps(PersistenceSettings.parse(local.get('persistence')).document(),ensure_ascii=False)
         elif page=='proxy':
             proxy=local.get('proxy',{})
             summary='代理 '+json.dumps({k:bool(proxy.get(k)) for k in ('http','https','noProxy')})+' · Agent '+str(proxy.get('agent','off'))
         elif page=='policy': summary=f'保存的路径规则 {len(self.admin.load().rules)} 条；校验页可查看全部。'
         elif page=='commands': summary='命令规则保存后重启应用；不自动开启 Exec。'
-        elif page=='agents': summary='仅索引显式批准来源的 metadata；真实 smoke 另行确认。'
+        elif page=='agents': summary='8 管理 Agent profile；历史仅索引显式批准来源的 metadata。'
+        elif page=='agent_profiles':
+            try:
+                state=self.profile_admin().status()
+                enabled=sum(p['profile']['enabled'] for p in state['profiles'])
+                summary=f"已注册 {len(state['profiles'])} 个，启用 {enabled} 个；1 查看列表，2 新增。"
+                if state['unregistered_agent_profiles']:
+                    summary+='；未注册目标：'+','.join(state['unregistered_agent_profiles'])
+            except Exception:
+                summary='配置状态未知；如有中断保存，请选择 6 恢复后检查。'
         return ['Linux · 配置为 next_start，运行实例当前值未离线确认。', summary,
                 '未确认的编辑不保存；退出界面不停止服务。']
 
@@ -291,10 +305,58 @@ class Controller:
             input('Enter 返回界面：')
 
     def dispatch(self, page, key):
+        if page == 'agents' and key == '8':
+            return self.run('agent_profiles')
+        if page == 'agent_profiles':
+            from tiancheng_mcp.agent_profile_form import interactive
+            from tiancheng_mcp.agent_profile_admin import ProfileAdminError
+            actions={'1':'list','2':'add','3':'edit','4':'toggle','5':'delete','6':'recover'}
+            if key in actions:
+                def edit_profile():
+                    try:
+                        interactive(self.profile_admin(),actions[key])
+                    except ProfileAdminError as exc:
+                        raise TuiError(str(exc)) from None
+                return self.interact(edit_profile)
+            return
+        if page == 'settings':
+            from tiancheng_mcp.settings_admin import build_catalog, query_catalog
+            local = Path(self.admin.config['launcher_local_config'])
+            catalog = build_catalog(local.parent, local)
+            if key == '1':
+                return self.show('统一设置目录', [
+                    f"运行值：{catalog['runtime']['status']} · 设置项：{catalog['status']['descriptor_count']}",
+                    *[f"{item['id']}  {item['label']} = {item['value']} · {item['apply_mode']} · 风险 {item['risk']}"
+                      for item in catalog['settings']],
+                ])
+            if key == '2':
+                with self.terminal.plain():
+                    query = input('搜索关键词或设置 ID：').strip()
+                if query:
+                    result = query_catalog(catalog, 'find', query)
+                    return self.show('搜索结果', [f"{item['id']}  {item['label']} = {item['value']}" for item in result['settings']])
+            if key == '3':
+                with self.terminal.plain():
+                    identity = input('设置 ID（如 media.exports）：').strip()
+                if identity:
+                    item = query_catalog(catalog, 'explain', identity)
+                    return self.show(item['label'], [
+                        f"ID：{item['id']}", f"当前值：{item['value']}", f"下次启动：{item['next_start']}",
+                        f"来源：{item['source']}", f"作用域：{item['scope']}", f"生效：{item['apply_mode']}",
+                        f"重启：{item['restart_required']} · 风险：{item['risk']}", f"说明：{item['explanation']}",
+                    ])
+            if key == '4':
+                result = query_catalog(catalog, 'diff')
+                return self.show('active / next_start 差异', [result['reason'], f"待重启：{result['pending_restart']}"])
+            if key == '5':
+                result = query_catalog(catalog, 'validate')
+                return self.show('设置校验', [f"结果：{result['valid']}", f"检查项：{result['settings_checked']}"])
+            return
         if page == 'main':
             child = {'6':'profile', '7':'key', 'P':'proxy', 'C':'commands', 'N':'environment',
-                     'F':'media', 'D':'policy', 'E':'agents', 'O':'records'}
+                     'F':'media', 'D':'policy', 'E':'agents', 'O':'records', 'S':'persistence'}
             if key in child: return self.run(child[key])
+            if key == 'G': return self.run('settings')
             if key in ('1','2','3','4'):
                 if key in ('1','2'):
                     checks=self.doctor()
@@ -319,6 +381,7 @@ class Controller:
             if key == '4': return self.interact(self.explain)
             if key == '5': return self.show('保存的路径规则', {'valid':True, **self.admin.load().to_payload()})
         elif page == 'records': return self.records(key)
+        elif page == 'persistence': return self.persistence(key)
         else:
             return self.interact(lambda: self.configure(page, key))
 
@@ -327,6 +390,13 @@ class Controller:
         # No source imports via cwd or PYTHONPATH; works with python -I.
         import runpy
         return runpy.run_path(str(Path(__file__).with_name('linux_admin.py')))
+
+    def profile_admin(self):
+        from tiancheng_mcp.agent_profile_admin import ProfileAdmin
+        config=self.admin.config
+        return ProfileAdmin(Path(__file__).resolve().parents[1],Path(config['launcher_local_config']),
+            profiles=Path(config['agent_profiles']),env_file=Path(config['agent_env_file']),
+            workspace=self.admin.workspace)
 
     def doctor(self):
         from tiancheng_mcp.execution_paths import validate_private
@@ -387,6 +457,45 @@ class Controller:
         self.cache['records_cursor'] = report.get('next_cursor')
         self.show('执行记录', report_lines(action, report))
 
+    def persistence(self,key):
+        from tiancheng_mcp.runtime_admin import inspect, display_lines
+        from tiancheng_mcp.runtime_state import PersistenceSettings, RuntimeStore
+        local=Path(self.admin.config['launcher_local_config'])
+        if key in ('5','6'):
+            def change(current):
+                document=PersistenceSettings.parse(current).document()
+                if key=='5':
+                    value=input('持久化 on/off（保存后下次启动生效）：').strip()
+                    if value not in ('on','off'):raise ValueError('invalid switch')
+                    document['enabled']=value=='on'
+                else:
+                    field=input('预算项 metadata_seconds/result_seconds/idempotency_seconds/tombstone_seconds/max_records/result_bytes/database_bytes：').strip()
+                    if field not in document or field=='enabled':raise ValueError('invalid field')
+                    document[field]=json.loads(input('新的正整数：'))
+                return PersistenceSettings.parse(document).document()
+            return self.interact(lambda:self.local_edit('persistence',change,PersistenceSettings.parse))
+        request={'action':'status'}
+        if key=='7':
+            with self.terminal.plain():
+                destination=Path(input('备份新文件绝对路径（父目录须私有）：').strip())
+                if not destination.is_absolute():raise ValueError('absolute path required')
+                if not self.confirm('保存一致性备份','BACKUP'):return
+            request={'action':'backup','destination':destination}
+        elif key in ('2','3'):
+            with self.terminal.plain():
+                kind=input('对象种类 session/run/job/process/media/artifact [job]：').strip() or 'job'
+                if kind not in RuntimeStore.KINDS:raise ValueError('invalid kind')
+                request={'action':'recent','kind':kind}
+                if key=='3':request.update(action='show',object_id=input('原 ID：').strip())
+            self.cache['persistence_request']=request
+        elif key=='4':
+            if self.cache.get('persistence_offset') is None:return self.show('下一页',['当前没有下一页。'])
+            request={**self.cache['persistence_request'],'offset':self.cache['persistence_offset']}
+        elif key!='1':return
+        report=inspect(Path(__file__).resolve().parents[1],local,workspace_override=self.admin.workspace,**request)
+        self.cache['persistence_offset']=report.get('next_offset')
+        self.show('任务持久化',display_lines(report))
+
     def record_stream_or_export(self, query, key, event_lines):
         identity = input('操作 ID：').strip()
         detail = input('包含已捕获详情？[y/N]：').strip().lower() == 'y'
@@ -435,9 +544,13 @@ class Controller:
         if not self.confirm(f'预览：{action}；保存后需明确重启应用。',phrase): return False
         private_directory(self.admin.state)
         private_directory(path.parent)
-        lock = FileLock(self.admin.state/'configuration.lock').acquire(timeout=2)
+        is_launcher=path == Path(self.admin.config['launcher_local_config'])
+        history=private_directory(path.parent/'.runtime-config-history') if is_launcher else None
+        lock = FileLock(history/'config.lock' if is_launcher else self.admin.state/'configuration.lock').acquire(timeout=5)
         identity = uuid.uuid4().hex
         try:
+            if is_launcher and (history/'agent-profile.pending.json').exists():
+                raise TuiError('请先在 Agent profile 管理中恢复未完成保存。')
             actual = path.read_bytes() if path.exists() else None
             if actual != before: raise TuiError('configuration changed：配置在预览后改变；请重新预览，未覆盖当前文件。')
             backup = self.admin.state/(identity+'.before.json')
@@ -483,6 +596,31 @@ class Controller:
 
     def environment(self, key):
         from tiancheng_mcp.execution_environment import EnvironmentPolicy, validate_names, normalize_name
+        from tiancheng_mcp.environment_routing import RoutingPolicy, source_names
+        if key in ('6','7','9'):
+            def routing_change(current):
+                doc=RoutingPolicy.parse(current).document()
+                if key=='9':
+                    doc['credential_sources']=list(source_names([s.strip() for s in input(
+                        '凭据来源顺序（process,dotenv,windows_user；逗号分隔）：').split(',')]))
+                else:
+                    name=validate_names([input('变量名（仅名称）：').strip()])[0]
+                    doc['rules']=[r for r in doc['rules'] if normalize_name(r['name'])!=normalize_name(name)]
+                    if key=='6':
+                        sources=[s.strip() for s in input('取值来源顺序，逗号分隔：').split(',')]
+                        mcp=input('进入 MCP 环境？yes / no：').strip()
+                        if mcp not in ('yes','no'): raise ValueError('MCP 目标必须为 yes 或 no')
+                        from tiancheng_mcp.agent_profile_admin import declared_names
+                        _,_,registered,_,_=self.profile_admin()._state()
+                        names=declared_names(registered)
+                        print('已注册 Agent profile：'+', '.join(sorted(names))+'；新增请到 E → 8。')
+                        profiles=[p.strip() for p in input('Agent profile，逗号分隔，留空不注入 Agent：').split(',') if p.strip()]
+                        if set(profiles)-names: raise TuiError('目标未注册；请先到 E → 8 新增 Agent profile。')
+                        doc['rules'].append({'name':name,'sources':sources,
+                            'targets':{'mcp':mcp=='yes','agent_profiles':profiles}})
+                return RoutingPolicy.parse(doc).document()
+            self.local_edit('environmentRouting',routing_change,RoutingPolicy.parse)
+            return
         def change(current):
             doc = EnvironmentPolicy.parse(current).document()
             if key == '1':

@@ -14,7 +14,8 @@ import tomllib
 import uuid
 from typing import Any
 
-from .agent_adapters import CodexJsonlParser, redact_text, _notify_observation
+from .agent_adapters import ApprovalChannel, notify_observation, redact_text
+from .codex_adapter import CodexJsonlParser
 
 MAX_APPROVAL_BYTES = 16_384
 APPROVAL_TTL_SECONDS = 300
@@ -47,7 +48,7 @@ def load_manual_profile(home: Path, name: str) -> dict[str, Any]:
     return config
 
 
-class ManualApprovalParser(CodexJsonlParser):
+class ManualApprovalParser(CodexJsonlParser, ApprovalChannel):
     def __init__(self, *, prompt: str, cwd: str, sandbox: str,
                  config: dict[str, Any], options: dict[str, Any], native_id: str | None):
         super().__init__()
@@ -216,7 +217,7 @@ class ManualApprovalParser(CodexJsonlParser):
                 if len(json.dumps(item).encode()) <= MAX_APPROVAL_BYTES:
                     self.items[item["id"]] = item
                     if item.get('type') == 'commandExecution':
-                        _notify_observation(self, 'command_started', {'native_item_id': item.get('id')})
+                        notify_observation(self, 'command_started', {'native_item_id': item.get('id')})
             if method == "item/completed":
                 self.items.pop(item.get("id"), None)
                 if item.get("type") == "agentMessage":
@@ -225,7 +226,7 @@ class ManualApprovalParser(CodexJsonlParser):
                     return super().feed_line(json.dumps({"type": "item.completed", "item": {"type": "command_execution", "id": item.get('id'), "status": item.get("status"), "exit_code": item.get("exitCode")}}))
                 if item.get('type') == 'fileChange':
                     changes = item.get('changes')
-                    _notify_observation(self, 'file_changed', {'native_item_id': item.get('id'),
+                    notify_observation(self, 'file_changed', {'native_item_id': item.get('id'),
                         'count': len(changes) if isinstance(changes, list) else None})
         elif method == "turn/completed":
             turn = params.get("turn", {})

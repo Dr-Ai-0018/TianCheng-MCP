@@ -32,6 +32,27 @@ TUI 会在 doctor/start 前阻止启动；使用同一 `-ConfigPath` 执行 `set
 Copy-Item .\config\agent-profiles.example.json .\config\agent-profiles.json
 ```
 
+## 统一设置目录（只读预览）
+
+设置不再要求用户先记住 A/P/C/D/E/F/N/O/S 分别对应哪个文件。主入口仍然是原来的
+TUI：主菜单选择 **G · 统一设置总览**，或在交互终端运行 `tc settings`。这里先提供
+一个只读设置中心，把现有配置聚合成同一种描述：设置 ID、分类、作用域、下次启动值、
+来源、风险和生效方式。它不会合并配置文件，也不会写入或重启服务。
+
+需要脚本化或调试时才使用下面的机器接口：
+
+```powershell
+.\tc.ps1 -Action settings -SettingsCommand list
+.\tc.ps1 -Action settings -SettingsCommand find -SettingId 图片
+.\tc.ps1 -Action settings -SettingsCommand explain -SettingId media.exports -Json
+.\tc.ps1 -Action settings -SettingsCommand diff -Json
+.\tc.ps1 -Action settings -SettingsCommand validate -Json
+```
+
+主菜单的 **G · 统一设置总览** 和 `tc settings` 使用同一份目录。`active` 当前运行值在离线
+设置读取器无法确认时明确显示 `runtime_unknown`；`next_start` 才是保存文件下次启动
+会采用的值。代理凭据只显示为已配置的主机和端口，不进入目录输出。
+
 ## 出站代理（可选）
 
 在 `config/launcher.local.json` 的 `proxy` 段可填写 `http`、`https`、
@@ -77,7 +98,7 @@ Agent 的 `proxy_enabled` 状态可在 session 返回值中查看，`workspace_i
 
 ## 执行环境：默认基础环境，按需开放
 
-主菜单 **N. 执行环境**，或输入 `tc -Action environment`。它管理普通命令的运行环境，和 **C. 命令规则**、SAFE/DEV 开关、外部路径权限分别设置；选择任何环境等级都不会打开执行权限。
+主菜单 **N. 环境变量与执行环境**，或输入 `tc -Action environment`。其中 1–5/8 项管理普通命令的运行环境，和 **C. 命令规则**、SAFE/DEV 开关、外部路径权限分别设置；选择任何环境等级都不会打开执行权限。
 
 | 等级 | 含义 | PATH |
 | --- | --- | --- |
@@ -135,6 +156,56 @@ key 永远不能透传。PATH/SystemRoot/TEMP、工具缓存、编码及 Git 非
 `tc -Action environment -Json` 返回安全摘要：等级、允许/禁止名称、旧文件来源、当前父环境缺失项和策略版本，不显示变量值。它表示 **next_start（下次启动配置）**；没有在线证据时运行值显示 unknown，不能据此判断服务已经采用新配置。
 
 MCP 的 `workspace_info.execution_environment` 表示 **active（实例加载策略）**，包含等级、策略版本和加载时间。对照两边的 `policy_revision` 可发现配置不一致；变量值不参与指纹，修改值仍需主动重启。已有子进程不会被保存操作改变。
+
+### MCP 与 Agent 的变量路由
+
+主菜单 **N. 环境变量与执行环境** 的 6/7/9 项分别管理变量路由、删除路由和 Agent 凭据默认来源。配置保存在本机 `launcher.local.json` 的 `environmentRouting`，只保存名称、来源和目标，不保存变量值。
+
+```json
+{
+  "environmentRouting": {
+    "credential_sources": ["process", "dotenv", "windows_user"],
+    "rules": [
+      {
+        "name": "EXAMPLE_AGENT_KEY",
+        "sources": ["windows_user", "dotenv", "process"],
+        "targets": {
+          "mcp": false,
+          "agent_profiles": ["codex-custom"]
+        }
+      }
+    ]
+  }
+}
+```
+
+`sources` 按顺序取第一个已存在的值：`process` 是启动时继承的进程变量，`dotenv` 是选定的 `envFile`，`windows_user` 只查询 Windows 当前用户环境中这个已声明的名称。空的进程或 dotenv 值也是显式值，不会被后续来源替换。非 Windows 没有 `windows_user` 来源。遇到已选文件无法读取时启动失败，不把无法读取当作缺失；本机诊断显示 unavailable。只有实际走到某个来源时才读取它。
+
+两个目标独立：
+
+| `mcp` | `agent_profiles` | 行为 |
+| --- | --- | --- |
+| false | 空数组 | 从 MCP 应用环境与所有 Agent 环境排除，不读取外部取值来源 |
+| true | 空数组 | 只进入 MCP 应用环境 |
+| false | 指定名称 | 仅在启动这些 Agent profile 时注入 |
+| true | 指定名称 | MCP 与这些 Agent profile 都能使用 |
+
+Agent 目标使用 tc 的 profile 名称，不是 Codex 原生 `-p` 名称；不接受通配符。显式路由优先于原有 `auth.credential_env` 绑定和 Agent 代理自动注入，因此可以关闭旧绑定的注入。一个变量可用于多个明确选择的 profile。路由不负责创建 profile，profile 仍在 `agent-profiles.json` 注册。
+
+未配置规则的变量保持旧行为：MCP 仍继承启动环境，Agent 仍使用基础环境和自己的凭据绑定。`credential_sources` 为所有 provider 统一配置旧凭据绑定的来源顺序，不再按 Pi/Codex 名称硬编码；默认 process → dotenv → windows_user。变量自己的 `sources` 优先。默认层与本机层按字段合并；`rules` 数组整体替换，`[]` 清空全部路由。删除规则意味着恢复旧机制；要持续禁止一个变量，保留规则并关闭两个目标。
+
+普通命令的 `executionEnvironment` 和旧 `exec-env.allowlist` 仍独立。路由变量不会仅因普通命令的 inherit 自动进入命令环境；如果它存在于 MCP 环境，用户仍可通过普通命令允许项显式传递。Agent-only 值不会为普通命令额外导入。位置变量、启动器管理变量、系统强制变量和原有受保护密钥不可用路由覆盖。
+
+入口 `python -m tiancheng_mcp` 在导入 MCP 应用前运行 bootstrap，保留 Agent-only 值于私有内存，并从应用的 `os.environ` 清理不允许进入 MCP 的名称。它控制应用环境，不是对 bootstrap 或 MCP 内存隐藏密钥。不要把变量值写入 CLI 参数、诊断输出或审计配置。Windows 启动脚本、直接 Python CLI 和 Linux runtime 使用同一策略。
+
+`tc -Action environment -Json` 的 `routing` 返回本机来源可用状态、实际选中来源和目标，不返回值，也不修改当前环境。`workspace_info.environment_routing` 只返回 active 策略指纹、规则数量、默认来源与加载时间，不向远程调用方暴露变量名或 profile 绑定。保存后需要重启 MCP；现有进程和既有子进程不会被配置编辑改变。
+
+也可从终端配置名称与目标，例如：
+
+```powershell
+python -m tiancheng_mcp.environment_admin --project-root . --local config/launcher.local.json `
+  route-set EXAMPLE_AGENT_KEY --sources windows_user dotenv process --mcp no --agent-profile codex-custom
+```
 
 修改 Windows 用户/系统环境后，请先打开新的 PowerShell，再从新终端启动 tc 并重启 MCP/Tunnel。旧 tc 控制台新开的子窗口也可能继承旧环境；只重开运行子窗口不保证刷新持久变量。查看新实例摘要并实际执行一次需要的命令后，再判断修复是否生效。
 

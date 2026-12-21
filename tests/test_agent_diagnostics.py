@@ -7,8 +7,9 @@ import time
 
 import pytest
 
-from tiancheng_mcp.agent_adapters import CodexJsonlParser
+from tiancheng_mcp.codex_adapter import CodexJsonlParser
 from tiancheng_mcp.agent_diagnostics import bounded_launch_context, launch_metadata
+from tiancheng_mcp.codex_profile import RULES as CODEX_RULES
 from tiancheng_mcp.agents import AgentProfileRegistry, AgentRunState, MAX_AGENT_EVENTS
 from tiancheng_mcp.service import TianChengService
 
@@ -42,7 +43,7 @@ def test_launch_metadata_uses_exact_environment_and_never_stores_argv(tmp_path):
     environment = {"CODEX_HOME": "relative-home", "USERPROFILE": "ignored", "KEY": "secret-env"}
     metadata = launch_metadata(
         [sys.executable, str(launcher), "secret-arg"], environment,
-        cwd=tmp_path, command_key="codex", profile_home=None,
+        cwd=tmp_path, rules=CODEX_RULES, profile_home=None,
     )
     assert metadata["home"] == str(tmp_path / "relative-home")
     assert metadata["home_source"] == "parent_environment"
@@ -51,7 +52,7 @@ def test_launch_metadata_uses_exact_environment_and_never_stores_argv(tmp_path):
     assert metadata["runtime_version"] is None
     assert "secret" not in json.dumps(metadata)
     metadata = launch_metadata(
-        [sys.executable], environment, cwd=tmp_path, command_key="codex", profile_home="relative-home"
+        [sys.executable], environment, cwd=tmp_path, rules=CODEX_RULES, profile_home="relative-home"
     )
     assert metadata["home_source"] == "profile"
 
@@ -59,7 +60,7 @@ def test_launch_metadata_uses_exact_environment_and_never_stores_argv(tmp_path):
 def test_missing_metadata_is_nonfatal_and_default_home_is_only_a_candidate(tmp_path):
     metadata = launch_metadata(
         [str(tmp_path / "missing")], {"USERPROFILE": str(tmp_path)},
-        cwd=tmp_path, command_key="codex", profile_home=None,
+        cwd=tmp_path, rules=CODEX_RULES, profile_home=None,
     )
     assert metadata["executable"]["sha256"] is None
     assert metadata["home_source"] == "user_default_candidate"
@@ -67,7 +68,7 @@ def test_missing_metadata_is_nonfatal_and_default_home_is_only_a_candidate(tmp_p
 
 
 def test_command_failure_survives_event_eviction_and_is_not_task_failure():
-    run = AgentRunState("run", "session", "process")
+    run = AgentRunState("run", "session", "process", parser=CodexJsonlParser())
     event = run.parser.feed_line(json.dumps({"type": "item.completed", "item": {
         "type": "command_execution", "exit_code": 5, "status": "failed",
     }}))
@@ -83,7 +84,7 @@ def test_command_failure_survives_event_eviction_and_is_not_task_failure():
 
 
 def test_no_command_events_and_output_gaps_are_not_success():
-    run = AgentRunState("run", "session", "process")
+    run = AgentRunState("run", "session", "process", parser=CodexJsonlParser())
     assert TianChengService._agent_outcomes(run, {})["commands"]["status"] == "unknown"
     event = run.parser.feed_line(json.dumps({"type": "item.completed", "item": {
         "type": "command_execution", "exit_code": 0, "status": "completed",
@@ -110,7 +111,7 @@ def test_real_process_exit_zero_preserves_inner_command_failure(workspace, tmp_p
             raise OSError("private-audit-failure")
         monkeypatch.setattr(service.audit, "record", fail_audit)
     try:
-        session = service.agent_session_create(codex_defaults={"ask_for_approval": "never"})
+        session = service.agent_session_create(options={"ask_for_approval": "never"})
         started = service.agent_run_start(session["session_id"], "private-prompt")
         assert started["runtime_context"]["requested_additional_write_roots"] == []
         assert started["runtime_context"]["resolved_sandbox_policy"] == "not_observed"
@@ -148,9 +149,9 @@ def test_spawn_failure_is_recorded_without_exception_text_or_prompt(workspace, t
     service.agent_profiles = AgentProfileRegistry(["codex"])
     def fail_spawn(*args, **kwargs):
         raise PermissionError("private-error-with-credential")
-    monkeypatch.setattr("tiancheng_mcp.service.subprocess.Popen", fail_spawn)
+    monkeypatch.setattr("tiancheng_mcp.process_manager.subprocess.Popen", fail_spawn)
     try:
-        session = service.agent_session_create(codex_defaults={"ask_for_approval": "never"})
+        session = service.agent_session_create(options={"ask_for_approval": "never"})
         with pytest.raises(PermissionError):
             service.agent_run_start(session["session_id"], "private-user-prompt")
         rows = [json.loads(line) for line in service.audit.path.read_text(encoding="utf-8").splitlines()]
@@ -196,15 +197,15 @@ def test_security_overrides_are_rejected_before_provider_spawn(workspace, tmp_pa
     service.agent_profiles = AgentProfileRegistry(["codex"])
     def unexpected_spawn(*args, **kwargs):
         raise AssertionError("provider must not start")
-    monkeypatch.setattr("tiancheng_mcp.service.subprocess.Popen", unexpected_spawn)
+    monkeypatch.setattr("tiancheng_mcp.process_manager.subprocess.Popen", unexpected_spawn)
     try:
         if action == "create":
             with pytest.raises(PermissionError, match="server-side policy"):
-                service.agent_session_create(codex_defaults=options)
+                service.agent_session_create(options=options)
         else:
             session = service.agent_session_create()
             with pytest.raises(PermissionError, match="server-side policy"):
-                service.agent_run_start(session["session_id"], "must-not-run", codex_options=options)
+                service.agent_run_start(session["session_id"], "must-not-run", options=options)
         assert not service.audit.path.exists()
     finally:
         service.shutdown()

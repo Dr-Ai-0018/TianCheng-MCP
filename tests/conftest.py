@@ -38,6 +38,14 @@ def isolate_fixture_credential_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def isolate_posix_state_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # On POSIX the default record store lives under XDG_STATE_HOME, so without
+    # this every test (and every server it spawns) shares ~/.local/state and
+    # one test's tool calls show up in another test's request list.
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+
+
+@pytest.fixture(autouse=True)
 def isolate_service_local_agent_state(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -53,6 +61,13 @@ def isolate_service_local_agent_state(
         kwargs.setdefault("agent_env_file", tmp_path / "agent.env")
         kwargs.setdefault("command_policy_path", tmp_path / "command-policy.local.json")
         kwargs.setdefault("observability_config", {"mode": "off"})
+        # A caller that turns records on (or passes {} as the CLI does) but names
+        # no storageRoot would write to the default root, which on Windows is the
+        # checkout's state/ of the tc the developer is running. Keep it per test.
+        records = kwargs["observability_config"]
+        if isinstance(records, dict) and records.get("mode", "summary") != "off" and "storageRoot" not in records:
+            kwargs["observability_config"] = {
+                **records, "storageRoot": str(tmp_path.parent / f"{tmp_path.name}-records")}
         original_init(self, *args, **kwargs)
 
     monkeypatch.setattr(TianChengService, "__init__", init_with_test_state)

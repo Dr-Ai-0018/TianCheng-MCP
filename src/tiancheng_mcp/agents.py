@@ -1,7 +1,8 @@
 """Provider-neutral local agent runtime state and profile registry.
 
-Provider-specific command construction and event parsing live in
-``agent_adapters``; runtime state and the profile registry live here.
+Provider-specific command construction and event parsing live in the
+per-provider adapter modules (``codex_adapter``, ``claude_adapter``,
+``pi_adapter``); runtime state and the profile registry live here.
 """
 
 from __future__ import annotations
@@ -23,12 +24,11 @@ from .agent_adapters import (
     AgentAdapter,
     AgentEventParser,
     AgentProfile,
-    CodexAdapter,
-    ClaudeCodeAdapter,
-    CodexJsonlParser,
     NormalizedEvent,
+    RestoredRunParser,
 )
-from .pi_adapter import PiAdapter
+from .agent_profile_rules import check_foreign_fields, profile_file_fields
+from .providers import all_profile_rules, builtin_adapters, profile_rules, short_label
 
 MAX_AGENT_EVENTS = 2_000
 MAX_AGENT_SESSIONS = 128
@@ -36,25 +36,30 @@ MAX_AGENT_RUNS_PER_SESSION = 100
 
 _PROFILE_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
-_PROFILE_FIELDS_V1 = {
+_BASE_FIELDS_V1 = {
     "name",
     "provider",
     "provider_profile",
-    "codex_home",
     "windows_home_preflight",
     "credential_env",
 }
-_PROFILE_FIELDS_V2 = {
+_BASE_FIELDS_V2 = {
     "name",
     "provider",
     "provider_profile",
-    "codex_home",
     "windows_home_preflight",
     "auth",
     "enabled",
-    "claude_command_mode",
 }
-_PROFILE_FIELDS_V3 = _PROFILE_FIELDS_V2 | {"pi"}
+
+
+def _profile_fields(version: int) -> frozenset[str]:
+    base = _BASE_FIELDS_V1 if version == 1 else _BASE_FIELDS_V2
+    return profile_file_fields(base, version, all_profile_rules())
+
+
+def _option_keys() -> frozenset[str]:
+    return frozenset().union(*(rules.option_defaults() for rules in all_profile_rules().values()))
 
 
 @dataclass(frozen=True)
@@ -73,6 +78,94 @@ def load_agent_profile_definitions(path: str | Path) -> AgentProfileConfig:
         payload = json.loads(location.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Cannot load agent profile config: {location}") from exc
+    return parse_agent_profile_definitions(payload)
+
+
+def _profile_auth(raw, version, name, rules):
+    if version == 1:
+        credential_env = raw.get("credential_env")
+        auth_mode = "env" if credential_env is not None else "existing-login"
+    else:
+        auth = raw.get("auth")
+        if not isinstance(auth, dict) or "mode" not in auth:
+            raise ValueError(f"Missing auth configuration for agent profile {name}")
+        auth_mode = auth["mode"]
+        if auth_mode == "existing-login":
+            if set(auth) != {"mode"}:
+                raise ValueError(
+                    f"existing-login auth cannot declare credentials for agent profile {name}"
+                )
+            credential_env = None
+        elif auth_mode == "env":
+            if set(auth) != {"mode", "credential_env"}:
+                raise ValueError(
+                    f"env auth requires exactly one credential_env for agent profile {name}"
+                )
+            credential_env = auth["credential_env"]
+        else:
+            raise ValueError(f"Invalid auth mode for agent profile {name}")
+    if credential_env is not None and (
+        not isinstance(credential_env, str)
+        or _ENVIRONMENT_NAME.fullmatch(credential_env) is None
+    ):
+        raise ValueError(f"Invalid credential_env for agent profile {name}")
+    if auth_mode not in rules.auth_modes:
+        raise ValueError(rules.auth_error.format(name=name))
+    return credential_env, auth_mode
+
+
+def _parse_profile(raw, index, version, profile_fields, seen):
+    if not isinstance(raw, dict) or not set(raw).issubset(profile_fields):
+        raise ValueError(f"Invalid fields in agent profile at index {index}")
+    rules = profile_rules(raw.get("provider"))
+    native_profile = rules.native_profile(version)
+    required = {"name", "provider"}
+    if native_profile != "forbidden":
+        required.add("provider_profile")
+    if not required.issubset(raw):
+        raise ValueError(f"Missing required fields in agent profile at index {index}")
+    name = raw["name"]
+    provider = raw["provider"]
+    provider_profile = raw.get("provider_profile", "")
+    if not isinstance(name, str) or _PROFILE_NAME.fullmatch(name) is None:
+        raise ValueError(f"Invalid agent profile name at index {index}")
+    if name in seen:
+        raise ValueError(f"Duplicate agent profile: {name}")
+    seen.add(name)
+    if not isinstance(provider, str) or _PROFILE_NAME.fullmatch(provider) is None:
+        raise ValueError(f"Invalid provider for agent profile {name}")
+    if native_profile == "forbidden" and "provider_profile" in raw:
+        raise ValueError(f"{short_label(provider)} profile {name} cannot declare provider_profile")
+    options = rules.parse(raw, name, version)
+    if (
+        not isinstance(provider_profile, str)
+        or (native_profile == "required" and not provider_profile)
+        or len(provider_profile) > 256
+        or any(character in provider_profile for character in "\r\n\0")
+    ):
+        raise ValueError(f"Invalid provider_profile for agent profile {name}")
+    windows_home_preflight = validate_windows_home_preflight(
+        raw.get("windows_home_preflight", "none"), runtime_home=rules.runtime_home(options),
+    )
+    check_foreign_fields(raw, provider, name, version, all_profile_rules())
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError(f"Invalid enabled flag for agent profile {name}")
+    credential_env, auth_mode = _profile_auth(raw, version, name, rules)
+    return {
+        "name": name,
+        "provider": provider,
+        "provider_profile": provider_profile,
+        "windows_home_preflight": windows_home_preflight,
+        "credential_env": credential_env,
+        "auth_mode": auth_mode,
+        "enabled": enabled,
+        **options,
+    }
+
+
+def parse_agent_profile_definitions(payload: object) -> AgentProfileConfig:
+    """Validate the same contract before a local administrator commits bytes."""
     if not isinstance(payload, dict):
         raise ValueError("Agent profile config must be an object")
     version = payload.get("version")
@@ -80,7 +173,7 @@ def load_agent_profile_definitions(path: str | Path) -> AgentProfileConfig:
         if set(payload) != {"version", "profiles"}:
             raise ValueError("Agent profile config v1 must contain only version and profiles")
         inherit_defaults = True
-        profile_fields = _PROFILE_FIELDS_V1
+        profile_fields = _profile_fields(1)
     elif version in {2, 3}:
         if not set(payload).issubset({"version", "inherit_defaults", "profiles"}):
             raise ValueError(f"Invalid fields in agent profile config v{version}")
@@ -91,7 +184,7 @@ def load_agent_profile_definitions(path: str | Path) -> AgentProfileConfig:
         inherit_defaults = payload["inherit_defaults"]
         if not isinstance(inherit_defaults, bool):
             raise ValueError("inherit_defaults must be a boolean")
-        profile_fields = _PROFILE_FIELDS_V3 if version == 3 else _PROFILE_FIELDS_V2
+        profile_fields = _profile_fields(version)
     else:
         raise ValueError("Agent profile config version must be 1, 2 or 3")
     if not isinstance(payload["profiles"], list):
@@ -99,108 +192,7 @@ def load_agent_profile_definitions(path: str | Path) -> AgentProfileConfig:
     definitions: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index, raw in enumerate(payload["profiles"]):
-        if not isinstance(raw, dict) or not set(raw).issubset(profile_fields):
-            raise ValueError(f"Invalid fields in agent profile at index {index}")
-        required = {"name", "provider"}
-        if raw.get("provider") != "pi" or version != 3:
-            required.add("provider_profile")
-        if not required.issubset(raw):
-            raise ValueError(f"Missing required fields in agent profile at index {index}")
-        name = raw["name"]
-        provider = raw["provider"]
-        provider_profile = raw.get("provider_profile", "")
-        if not isinstance(name, str) or _PROFILE_NAME.fullmatch(name) is None:
-            raise ValueError(f"Invalid agent profile name at index {index}")
-        if name in seen:
-            raise ValueError(f"Duplicate agent profile: {name}")
-        seen.add(name)
-        if not isinstance(provider, str) or _PROFILE_NAME.fullmatch(provider) is None:
-            raise ValueError(f"Invalid provider for agent profile {name}")
-        if provider == "pi" and version == 3:
-            if "provider_profile" in raw:
-                raise ValueError(f"Pi profile {name} cannot declare provider_profile")
-            pi = raw.get("pi")
-            if not isinstance(pi, dict) or set(pi) != {"provider", "model"}:
-                raise ValueError(f"Pi profile {name} requires provider and model")
-            pi_provider, pi_model = pi["provider"], pi["model"]
-            if (not isinstance(pi_provider, str) or
-                re.fullmatch(r"[a-z][a-z0-9-]{0,63}", pi_provider) is None or
-                not isinstance(pi_model, str) or
-                re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", pi_model) is None):
-                raise ValueError(f"Invalid Pi provider or model for {name}")
-        else:
-            if "pi" in raw:
-                raise ValueError(f"Only Pi profiles may declare pi settings: {name}")
-            pi_provider = pi_model = None
-        if (
-            not isinstance(provider_profile, str)
-            or (provider != "pi" and not provider_profile)
-            or len(provider_profile) > 256
-            or any(character in provider_profile for character in "\r\n\0")
-        ):
-            raise ValueError(f"Invalid provider_profile for agent profile {name}")
-        codex_home = raw.get("codex_home")
-        if codex_home is not None and (
-            not isinstance(codex_home, str) or not codex_home.strip()
-        ):
-            raise ValueError(f"Invalid codex_home for agent profile {name}")
-        if codex_home is not None and provider != "codex":
-            raise ValueError(f"codex_home requires provider=codex for agent profile {name}")
-        windows_home_preflight = validate_windows_home_preflight(
-            raw.get("windows_home_preflight", "none"), provider=provider, codex_home=codex_home,
-        )
-        claude_command_mode = raw.get("claude_command_mode", "off")
-        if not isinstance(claude_command_mode, str) or claude_command_mode not in {"off", "trusted-shell"}:
-            raise ValueError(f"Invalid claude_command_mode for agent profile {name}")
-        if provider != "claude-code" and claude_command_mode != "off":
-            raise ValueError(f"claude_command_mode requires provider=claude-code for {name}")
-        enabled = raw.get("enabled", True)
-        if not isinstance(enabled, bool):
-            raise ValueError(f"Invalid enabled flag for agent profile {name}")
-        if version == 1:
-            credential_env = raw.get("credential_env")
-            auth_mode = "env" if credential_env is not None else "existing-login"
-        else:
-            auth = raw.get("auth")
-            if not isinstance(auth, dict) or "mode" not in auth:
-                raise ValueError(f"Missing auth configuration for agent profile {name}")
-            auth_mode = auth["mode"]
-            if auth_mode == "existing-login":
-                if set(auth) != {"mode"}:
-                    raise ValueError(
-                        f"existing-login auth cannot declare credentials for agent profile {name}"
-                    )
-                credential_env = None
-            elif auth_mode == "env":
-                if set(auth) != {"mode", "credential_env"}:
-                    raise ValueError(
-                        f"env auth requires exactly one credential_env for agent profile {name}"
-                    )
-                credential_env = auth["credential_env"]
-            else:
-                raise ValueError(f"Invalid auth mode for agent profile {name}")
-        if credential_env is not None and (
-            not isinstance(credential_env, str)
-            or _ENVIRONMENT_NAME.fullmatch(credential_env) is None
-        ):
-            raise ValueError(f"Invalid credential_env for agent profile {name}")
-        if provider == "pi" and auth_mode != "env":
-            raise ValueError(f"Pi profile {name} requires env authentication")
-        definitions.append(
-            {
-                "name": name,
-                "provider": provider,
-                "provider_profile": provider_profile,
-                "codex_home": codex_home,
-                "windows_home_preflight": windows_home_preflight,
-                "credential_env": credential_env,
-                "auth_mode": auth_mode,
-                "pi_provider": pi_provider,
-                "pi_model": pi_model,
-                "enabled": enabled,
-                "claude_command_mode": claude_command_mode,
-            }
-        )
+        definitions.append(_parse_profile(raw, index, version, profile_fields, seen))
     return AgentProfileConfig(tuple(definitions), inherit_defaults=inherit_defaults)
 
 
@@ -232,7 +224,7 @@ class AgentProfileRegistry:
         self._profile_adapters: dict[str, AgentAdapter] = {}
         definitions = tuple(profile_definitions or ())
         registered_adapters = (
-            (CodexAdapter(), ClaudeCodeAdapter(), PiAdapter())
+            builtin_adapters()
             if adapters is None
             else adapters
         )
@@ -296,9 +288,10 @@ class AgentProfileRegistry:
                 enabled = definition.get("enabled", True)
                 if not isinstance(enabled, bool):
                     raise ValueError(f"Invalid enabled flag for agent profile {name}")
+                rules = profile_rules(provider)
                 windows_home_preflight = validate_windows_home_preflight(
                     definition.get("windows_home_preflight", "none"),
-                    provider=provider, codex_home=definition.get("codex_home"),
+                    runtime_home=rules.runtime_home(rules.options_of(definition)),
                 )
                 if not enabled:
                     self._profiles.pop(name, None)
@@ -318,17 +311,12 @@ class AgentProfileRegistry:
                     provider=provider,
                     command=adapter.command,
                     provider_profile=str(definition.get("provider_profile", "")),
-                    codex_home=definition.get("codex_home"),
                     windows_home_preflight=windows_home_preflight,
                     credential_env=credential_env,
                     auth_mode=str(auth_mode),
-                    claude_command_mode=definition.get("claude_command_mode", "off"),
-                    pi_provider=definition.get("pi_provider"),
-                    pi_model=definition.get("pi_model"),
-                    allowed_sandboxes=(
-                        frozenset({"read-only"}) if provider == "pi"
-                        else frozenset({"read-only", "workspace-write"})
-                    ),
+                    allowed_sandboxes=rules.sandboxes,
+                    # Another provider's settings are kept so the profile check rejects them.
+                    **{key: definition[key] for key in _option_keys() if key in definition},
                 )
                 self._profiles[profile.name] = profile
                 self._profile_adapters[profile.name] = adapter
@@ -394,14 +382,12 @@ class AgentProfileRegistry:
                 "profile": profile.name,
                 "provider": profile.provider,
                 "auth_mode": profile.auth_mode,
-                "runtime_home_isolated": profile.codex_home is not None,
+                "runtime_home_isolated": rules.runtime_home(rules.options_of(profile)) is not None,
                 "windows_home_preflight": profile.windows_home_preflight,
-                **(
-                    {"claude_command_mode": profile.claude_command_mode}
-                    if profile.provider == "claude-code" else {}
-                ),
+                **rules.summary(profile),
             }
             for profile in sorted(self._profiles.values(), key=lambda item: item.name)
+            for rules in (profile_rules(profile.provider),)
         )
 
     def build_command(
@@ -431,40 +417,16 @@ class AgentProfileRegistry:
             action=action,
         )
 
-    def build_codex_command(
-        self,
-        profile: AgentProfile,
-        executable_prefix: list[str],
-        *,
-        prompt: str,
-        cwd: str,
-        sandbox: str,
-        native_session_id: str | None = None,
-        invocation_options: Mapping[str, Any] | None = None,
-        action: str = "continue",
-    ) -> list[str]:
-        if profile.provider != "codex":
-            raise ValueError("Only Codex profiles may use build_codex_command")
-        return self.build_command(
-            profile,
-            executable_prefix,
-            prompt=prompt,
-            cwd=cwd,
-            sandbox=sandbox,
-            native_session_id=native_session_id,
-            invocation_options=invocation_options,
-            action=action,
-        )
-
 
 @dataclass
 class AgentRunState:
     run_id: str
     session_id: str
     process_id: str
-    parser: AgentEventParser = field(default_factory=CodexJsonlParser)
+    parser: AgentEventParser = field(default_factory=RestoredRunParser)
     stdout_offset: int = 0
     stderr_offset: int = 0
+    conversation_changed_outside: bool = False
     protocol_stream: JsonlStream = field(default_factory=JsonlStream)
     final_process_status: dict[str, Any] | None = None
     events: list[NormalizedEvent] = field(default_factory=list)
@@ -482,8 +444,16 @@ class AgentRunState:
     commands_unknown: int = 0
     provider_errors_observed: int = 0
     output_gap_observed: bool = False
+    # Unified token usage (agent_usage.UsageMeter.as_dict); None until the CLI reports any.
+    usage: dict[str, Any] | None = None
     action: str = "continue"
     observation: Any = field(default=None, repr=False)
+    historical: bool = False
+    result_availability: str = 'available'
+    result_projection: dict[str, Any] = field(default_factory=dict)
+    historical_authority: dict[str, Any] = field(default_factory=dict, repr=False)
+    recovery_reason: str | None = None
+    native_session_id: str | None = None
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
 
@@ -493,9 +463,8 @@ class AgentSessionState:
     profile: str
     cwd: str
     sandbox: str
-    claude_command_mode: str = "off"
     proxy_enabled: bool = False
-    provider: str = "codex"
+    provider: str = ""
     runtime_home_isolated: bool = False
     # None means cwd is relative to the TianCheng workspace. Otherwise cwd is
     # relative to this whitelisted policy rule root, and every run
@@ -507,7 +476,17 @@ class AgentSessionState:
     native_session_id: str | None = None
     conversation_ref: str | None = None
     source_id: str | None = None
-    codex_defaults: dict[str, Any] = field(default_factory=dict)
+    # Run-option defaults for every run (provider-validated, see agent_options).
+    default_options: dict[str, Any] = field(default_factory=dict)
+    # [size, mtime_ns] of an attached conversation file when tc last saw it,
+    # so a later run can tell the user it was changed outside tc.
+    conversation_mark: list[int] | None = None
+    # Provider profile settings frozen at creation that later runs must still
+    # match (profile_rules.session_options), e.g. a host shell capability.
+    profile_options: dict[str, Any] = field(default_factory=dict)
+    historical: bool = False
+    historical_run_count: int = 0
+    logical_closed: bool = False
     runs: dict[str, AgentRunState] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 

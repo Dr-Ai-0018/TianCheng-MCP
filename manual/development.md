@@ -4,6 +4,12 @@
 
 产品使用从 [首次使用指南](quickstart-windows.md) 开始。本页面向修改源码和验证集成的贡献者。
 
+## 本机诊断摘要
+
+控制面建立 UI 会话后，可用同一 cookie 请求 `GET /api/v1/diagnostics/summary`。
+摘要反映本机服务、Tunnel 和任务持久化的观测结果。未执行的 Agent 探测标为 `not_checked`，
+不会为生成摘要发起模型请求。摘要不提供诊断包下载，不能替代真实客户端验收。
+
 ## 安装开发依赖与构建
 
 在仓库根目录执行：
@@ -43,6 +49,46 @@ create → 写入任务 → 同 session resume → events/result → cancel → 
 "文件已创建"都用 MCP `read_text` 独立读回验证，不采信模型自报。可用 `--providers`
 限定单个 profile，`--providers ""` 只检查工具面而不调用模型。它会真实消耗模型额度，
 因此不进入 `pytest`；报告写入被忽略的 `.tmp` 目录。
+
+agy 另有一份验收（改动 agy adapter 或 agy 自动更新后跑一次）：
+
+```powershell
+uv run python .\scripts\accept_agy_stdio.py
+```
+
+它检查两轮续接同一 agy 会话、让 agy 写文件/执行命令后 MCP 独立读回确认不存在、读工作区文件被拦，
+以及 Catalog 列出这次会话（只含元数据）并从 Catalog attach 后继续同一会话。可写会话部分检查工作目录内写文件和跑命令成功（MCP 读回内容），工作目录外写文件（工具和命令两种）不存在，读 tiancheng-mcp 程序目录（工具和命令两种）拿不到内容。Catalog 来源和数据库用
+`.tmp/accept-agy/` 下的独立文件（经 `run-mcp-exec.ps1 -AgentSources/-AgentCatalog` 传入），不读写
+`config/agent-sources.json`；运行状态也用 `.tmp/accept-agy/runtime-state`（经 `-RuntimeStateDirectory`），所以正在运行的 tc 不用停。`--profile` 可换成本机
+agy profile，`--keep` 保留测试目录。
+
+Pi 也有一份验收（改动 Pi adapter 或升级 Pi 后跑一次）：
+
+```powershell
+uv run python .\scripts\accept_pi_stdio.py
+```
+
+它检查两轮续接同一 Pi 会话（第二轮记得第一轮的暗号、原生会话 ID 一致），以及让 Pi 写文件/执行命令后
+MCP 独立读回确认不存在。默认用第一个注册的 Pi profile，`--profile` 可指定；运行状态用 `.tmp/accept-pi/runtime-state`，
+正在运行的 tc 不用停。Pi 自己保存的对话文件留在 `~/.pi/agent/sessions/` 下，脚本不删。
+
+Claude Code fork 的验收（改动 Claude adapter 或 Claude CLI 大版本升级后跑一次）：
+
+```powershell
+uv run python .\scripts\accept_claude_fork_stdio.py
+```
+
+它检查：没有绑定对话时 fork 被拒；fork 后是新的原生会话 ID、仍记得第一轮的暗号、session 绑定移到新对话；
+之后普通续接在新对话上继续。运行状态用 `.tmp/accept-claude-fork/runtime-state`，正在运行的 tc 不用停。
+
+命令执行和命令审计的验收（默认 `claude-trusted`；`--profile` 可换成 `claude-default` 或 Pi profile，检查可写会话跑命令）：
+
+```powershell
+uv run python .\scripts\accept_claude_commands_stdio.py
+```
+
+它让 Agent 用 shell 工具写一个文件、再故意跑一条失败的命令，然后检查：文件由 MCP 独立读回、内容正确；事件里逐条有命令原文；
+一条记为成功（退出码 0）、一条记为失败（非零退出码）；命令输出不进事件；`outcomes.commands` 计数正确。
 
 白名单、`browse` 档和策略热重载另有一份验收：
 

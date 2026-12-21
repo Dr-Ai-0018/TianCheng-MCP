@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_fa629a4831cac9194578011e3b4f11bc",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "overall": "warning",
+    "checks": [
+      {
+        "check_id": "service",
+        "label": "本机服务",
+        "state": "ready",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "target_page": null
+      },
+      {
+        "check_id": "tunnel",
+        "label": "Tunnel",
+        "state": "ready",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "target_page": null
+      },
+      {
+        "check_id": "storage",
+        "label": "任务持久化",
+        "state": "ready",
+        "reason_code": null,
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "target_page": null
+      },
+      {
+        "check_id": "agent_provider",
+        "label": "Agent provider 实测",
+        "state": "warning",
+        "reason_code": "provider_not_tested",
+        "observed_at": "2026-10-26T00:28:30.000Z",
+        "target_page": "connect"
+      }
+    ],
+    "versions": {
+      "tiancheng": "0.21.0.dev1",
+      "python": "3.12.7",
+      "platform": "windows",
+      "tunnel_client": "1.8.2"
+    },
+    "observed_at": "2026-10-26T00:28:30.000Z"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_484f26c3bd4032ceae6a6c820940616a",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "summary": {
+      "request_id": "req_grant_711430f6164e93803d93428bc1fab80f",
+      "kind": "access_request",
+      "session_id": null,
+      "run_id": null,
+      "job_id": null,
+      "process_id": null,
+      "invocation_id": "0016cf5ed68e5a5349722594ae8f5926",
+      "grant_request_id": "711430f6164e93803d93428bc1fab80f",
+      "tool": "external_access_request",
+      "title": "申请读取 D:\\Shared\\specs",
+      "origin": "mcp",
+      "caller_label": "ChatGPT（经 Tunnel）",
+      "agent_label": null,
+      "state": "accepted",
+      "state_reason": "waiting_approval",
+      "observed_at": "2026-10-26T00:28:30.000Z",
+      "created_at": "2026-10-26T00:20:05.000Z",
+      "updated_at": "2026-10-26T00:28:30.000Z",
+      "finished_at": null,
+      "duration_ms": null,
+      "result_availability": "pending",
+      "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+      "needs_approval": true
+    },
+    "parameters": [
+      {
+        "label": "调用方",
+        "value": "ChatGPT（经 Tunnel）",
+        "redacted": false
+      },
+      {
+        "label": "目标",
+        "value": "D:\\Shared\\specs",
+        "redacted": false
+      },
+      {
+        "label": "申请能力",
+        "value": "只读",
+        "redacted": false
+      },
+      {
+        "label": "理由（来自调用方）",
+        "value": "“需要参考接口规格文档”",
+        "redacted": false
+      }
+    ],
+    "timeline": [
+      {
+        "phase": "received",
+        "state": "done",
+        "at": "2026-10-26T00:20:05.000Z",
+        "note": null
+      },
+      {
+        "phase": "permission_checked",
+        "state": "done",
+        "at": "2026-10-26T00:20:05.000Z",
+        "note": "匹配外部目录规则 #2"
+      },
+      {
+        "phase": "waiting_approval",
+        "state": "current",
+        "at": "2026-10-26T00:20:05.000Z",
+        "note": "需要你在本机批准"
+      },
+      {
+        "phase": "result",
+        "state": "pending",
+        "at": null,
+        "note": null
+      }
+    ],
+    "result": {
+      "availability": "pending",
+      "size_bytes": null,
+      "expires_at": null,
+      "reason_code": null
+    },
+    "approvals": [
+      {
+        "approval_id": null,
+        "grant_request_id": "711430f6164e93803d93428bc1fab80f",
+        "request_id": "req_grant_711430f6164e93803d93428bc1fab80f",
+        "session_id": null,
+        "run_id": null,
+        "approval_kind": "external_access",
+        "state": "pending",
+        "summary": "只读访问 D:\\Shared\\specs（理由来自调用方：需要参考接口规格文档）",
+        "created_at": "2026-10-26T00:20:05.000Z",
+        "expires_at": "2026-10-26T00:30:05.000Z",
+        "resolved_at": null,
+        "decision_options": [
+          "accept",
+          "decline"
+        ],
+        "observed_at": "2026-10-26T00:28:30.000Z"
+      }
+    ],
+    "actions": [
+      "inspect"
+    ],
+    "events": {
+      "available_from_seq": 1,
+      "next_seq": 3,
+      "has_more": false
+    },
+    "redaction": "none"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

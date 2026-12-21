@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_602bf2daca1160dbdbf30e061f94cd08",
+  "server_revision": "srv_067576cc7b5754015291737e36885203",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+    "events": [
+      {
+        "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+        "stream_seq": 4,
+        "type": "message",
+        "occurred_at": "2026-10-26T00:28:15.000Z",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "channel": "summary",
+        "level": "info",
+        "text": "读取 tests/test_config.py …",
+        "truncated": false
+      },
+      {
+        "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+        "stream_seq": 5,
+        "type": "message",
+        "occurred_at": "2026-10-26T00:28:17.000Z",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "channel": "summary",
+        "level": "info",
+        "text": "发现问题：load_config() 在缺少 TIMEOUT 时返回 None。",
+        "truncated": false
+      },
+      {
+        "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+        "stream_seq": 6,
+        "type": "approval",
+        "occurred_at": "2026-10-26T00:28:20.000Z",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "channel": "summary",
+        "level": "info",
+        "text": "请求运行 uv run pytest -q（已批准）",
+        "truncated": false
+      },
+      {
+        "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+        "stream_seq": 7,
+        "type": "output",
+        "occurred_at": "2026-10-26T00:28:27.000Z",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "channel": "detail",
+        "level": "info",
+        "text": "4 passed in 0.62s",
+        "truncated": false
+      },
+      {
+        "request_id": "req_run_82f3e9c695dc6b8d1b11818d5701919e",
+        "stream_seq": 9,
+        "type": "output",
+        "occurred_at": "2026-10-26T00:28:36.000Z",
+        "generation": "gen_572b916b47c8738c67517ae9b343ccdf",
+        "channel": "detail",
+        "level": "info",
+        "text": "57 passed in 7.94s",
+        "truncated": false
+      }
+    ],
+    "available_from_seq": 4,
+    "next_seq": 10,
+    "has_more": false,
+    "cursor_gap": {
+      "from_seq": 1,
+      "to_seq": 3,
+      "reason": "retention_evicted"
+    }
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

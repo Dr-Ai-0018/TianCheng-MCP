@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_5f6a2579da9efcea847496f28582d73b",
+  "server_revision": "srv_1ec83f35033d687e81af2f85d5557db4",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "service": {
+      "state": "stopped",
+      "reason_code": null,
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "tunnel": {
+      "state": "unknown",
+      "reason_code": "service_not_running",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "mcp_roundtrip": {
+      "state": "unknown",
+      "reason_code": "service_not_running",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "active_config": {
+      "state": "runtime_unknown",
+      "reason_code": "service_not_running",
+      "observed_at": "2026-10-26T00:28:30.000Z"
+    },
+    "generation": null,
+    "last_generation": "gen_9becf537d7d5f51d75a3baff044b7b38",
+    "started_at": null,
+    "last_known": {
+      "service_state": "running",
+      "generation": "gen_9becf537d7d5f51d75a3baff044b7b38",
+      "observed_at": "2026-10-25T23:41:05.000Z"
+    },
+    "operation": null
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}

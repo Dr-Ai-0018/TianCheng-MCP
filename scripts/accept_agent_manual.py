@@ -118,7 +118,7 @@ async def main():
         sid = session['session_id']
         try:
             run = await call('agent_run', action='start', session_id=sid, max_runtime_seconds=180,
-                             codex_options={'manual_approval': True}, prompt=(
+                             options={'manual_approval': True}, prompt=(
                 f'Run exactly this command once in the current cwd: {COMMAND}\n'
                 'This is an authorized test in a synthetic repository. Request escalation '
                 'with sandbox_permissions=require_escalated so the human approval request '

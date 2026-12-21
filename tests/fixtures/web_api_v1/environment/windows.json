@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "trace_id": "trc_bfa59689aa3f519b6e8386aa692f76ce",
+  "server_revision": "srv_d49c66b8d33f3383df58bfa68d7bc108",
+  "generated_at": "2026-10-26T00:28:30.000Z",
+  "data_source": "fixture",
+  "data": {
+    "platform": "windows",
+    "checks": [
+      {
+        "check_id": "powershell",
+        "label": "PowerShell 7",
+        "state": "ready",
+        "required": true,
+        "version": "7.4.6",
+        "path": null,
+        "reason_code": null,
+        "explanation": "运行 tc 控制台和启动脚本",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "python",
+        "label": "Python",
+        "state": "ready",
+        "required": true,
+        "version": "3.12.7",
+        "path": null,
+        "reason_code": null,
+        "explanation": "运行 MCP 服务",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "uv",
+        "label": "uv",
+        "state": "ready",
+        "required": true,
+        "version": "0.5.11",
+        "path": null,
+        "reason_code": null,
+        "explanation": "按锁文件同步依赖",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "git",
+        "label": "Git",
+        "state": "ready",
+        "required": false,
+        "version": "2.47.1",
+        "path": null,
+        "reason_code": null,
+        "explanation": "本地 Git 工具；未安装时只有 Git 不可用",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "tunnel_client",
+        "label": "tunnel-client",
+        "state": "missing",
+        "required": true,
+        "version": null,
+        "path": null,
+        "reason_code": "not_found",
+        "explanation": "第 3 步定位，不影响继续",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      },
+      {
+        "check_id": "config_dir",
+        "label": "配置目录",
+        "state": "ready",
+        "required": true,
+        "version": null,
+        "path": {
+          "label": "配置目录",
+          "path": null,
+          "sensitivity": "sensitive"
+        },
+        "reason_code": null,
+        "explanation": "可写，位于工作区外",
+        "checked_at": "2026-10-26T00:28:30.000Z"
+      }
+    ],
+    "workspace_candidates": [
+      {
+        "path": {
+          "label": "demo-app",
+          "path": "D:\\Projects\\demo-app",
+          "sensitivity": "local_identity"
+        },
+        "origin": "recent",
+        "assessment": "ok",
+        "note": "最近使用"
+      },
+      {
+        "path": {
+          "label": "tiancheng-mcp",
+          "path": "E:\\Apps\\tiancheng-mcp",
+          "sensitivity": "local_identity"
+        },
+        "origin": "auto_detected",
+        "assessment": "inside_service_source",
+        "note": "服务源码目录"
+      },
+      {
+        "path": {
+          "label": "C:\\",
+          "path": "C:\\",
+          "sensitivity": "local_identity"
+        },
+        "origin": "auto_detected",
+        "assessment": "too_broad",
+        "note": "整个磁盘"
+      },
+      {
+        "path": {
+          "label": "old-app",
+          "path": "D:\\Projects\\old-app",
+          "sensitivity": "local_identity"
+        },
+        "origin": "recent",
+        "assessment": "missing",
+        "note": "已删除的目录"
+      }
+    ],
+    "tunnel_client_candidates": [
+      {
+        "path": {
+          "label": "tunnel-client.exe",
+          "path": "D:\\Tools\\tunnel-client\\tunnel-client.exe",
+          "sensitivity": "local_identity"
+        },
+        "origin": "auto_detected",
+        "assessment": "ok",
+        "note": "可执行文件"
+      },
+      {
+        "path": {
+          "label": "tunnel-client-windows-amd64.zip",
+          "path": "C:\\Users\\me\\Downloads\\tunnel-client-windows-amd64.zip",
+          "sensitivity": "local_identity"
+        },
+        "origin": "auto_detected",
+        "assessment": "archive",
+        "note": "压缩包；第一版不自动解压"
+      }
+    ],
+    "platform_capabilities": {
+      "platform": "windows",
+      "path_semantics": "windows_drive",
+      "case_sensitive_paths": false,
+      "permission_model": "windows_acl",
+      "link_policy": "reject_symlink_and_junction",
+      "process_tree": "job_object",
+      "posix_signals": false,
+      "host_shell": "not_isolated",
+      "os_sandbox": false,
+      "media_compute": "unknown",
+      "native_acceptance": "not_verified",
+      "native_acceptance_note": "网页控制面尚未完成 Windows 干净环境验收。"
+    },
+    "observed_at": "2026-10-26T00:28:30.000Z"
+  },
+  "warnings": [
+    {
+      "code": "FIXTURE_DATA",
+      "message": "当前显示的是样例数据，不是本机真实状态。",
+      "field": null
+    }
+  ],
+  "errors": []
+}
