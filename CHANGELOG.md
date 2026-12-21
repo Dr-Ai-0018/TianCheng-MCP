@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+## [0.22.0]
+
+### Claude Code 认证和文件访问范围
+
+所有 Claude Code profile 启动时不再传入 `--restricted`。CLI 可按自身规则读取服务账户的本机认证和网关设置。升级前请确认共用用户目录的 profile 使用了预期的账号与网关。
+
+**文件工具的目录限制发生变化。** `read-only` 仍只开放 Read、Glob、Grep，但这些工具不再受 `--restricted` 的目录限制。需要严格隔离时，请在升级前限制服务账户的文件权限或使用独立沙箱。
+
+保留 `--safe-mode`、工具列表和审批模式。0.21 的旧参数和返回键别名在本版继续可用。详见 [Agent 手册](manual/agents.md#claude-的支持范围)。
+
 ## [0.21.0]
 
 **升级前请检查命令权限。** 服务开启命令执行时，Claude Code 和 Pi 的 `workspace-write` 会话可用宿主用户身份执行命令。即使 Claude 的 `trusted-shell` 为 `off`，Claude 也能按自身规则决定是否执行。开启该档位会预先放行全部 Shell 命令。只需问答时请选 `read-only`。详见 [Agent 权限](manual/agents.md)。

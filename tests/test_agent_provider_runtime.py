@@ -35,7 +35,7 @@ from tiancheng_mcp.service import TianChengService
 from agent_runtime_fakes import (TERMINAL_STATES, _wait_for_run, _FakeParser, _FakeAdapter, _BadPrefixAdapter)
 
 
-def test_claude_profile_command_is_server_owned_restricted_and_bounded() -> None:
+def test_claude_command_keeps_tool_limits_without_suppressing_user_settings() -> None:
     registry = AgentProfileRegistry({"claude": ["claude"]})
     profile = registry.get("claude-default")
     command = registry.build_command(
@@ -53,7 +53,6 @@ def test_claude_profile_command_is_server_owned_restricted_and_bounded() -> None
         "stream-json",
         "--verbose",
         "--safe-mode",
-        "--restricted",
         "--no-chrome",
         "--strict-mcp-config",
         "--disable-slash-commands",
@@ -77,6 +76,7 @@ def test_claude_profile_command_is_server_owned_restricted_and_bounded() -> None
     assert resumed[resumed.index("--tools") + 1] == "Read,Glob,Grep,Edit,Write,Bash,PowerShell"
     assert "--allowedTools" not in resumed
     forbidden = {
+        "--restricted",
         "--settings",
         "--agents",
         "--agent",
@@ -409,7 +409,7 @@ def test_claude_agent_only_runtime_creates_resumes_and_attaches_catalog(
     assert calls[1][calls[1].index("--resume") + 1] == "claude_new_1"
     assert calls[2][calls[2].index("--resume") + 1] == "claude_catalog_1"
     for call in calls:
-        assert "--restricted" in call
+        assert "--restricted" not in call
         assert "--safe-mode" in call
         assert "--strict-mcp-config" in call
         assert "--dangerously-skip-permissions" not in call

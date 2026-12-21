@@ -4,7 +4,9 @@
 
 适合在聊天里整理资料、修改代码、查看差异和提交本地仓库。文件保存在你的电脑上；调用工具返回的内容会进入 ChatGPT 对话。
 
-当前版本：`0.21.0`。支持 Windows / PowerShell 7 和原生 Linux。
+当前版本：`0.22.0`。支持 Windows / PowerShell 7 和原生 Linux。
+
+**0.22.0 权限变化**　Claude Code 现在可以加载服务账户的本机认证与网关配置。原有 `--restricted` 文件工具目录限制也随之解除。即使使用 `read-only`，也请先核对服务账户可读取的目录。详见 [Claude 使用说明](manual/agents.md#claude-的支持范围)。
 
 升级前请查看 [参数迁移说明](CHANGELOG.md) 和 [任务持久化](manual/runtime-state.md)。持久化默认关闭。
 

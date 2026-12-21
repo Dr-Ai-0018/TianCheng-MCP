@@ -224,7 +224,7 @@ image/add-dir/output 路径、approval/search、OSS provider 以及其他 `codex
 }
 ```
 
-> 参数改名（AG5 起）：`codex_defaults`、`codex_options` 改为 `options`，`codex_action` 改为 `run_action`；返回值同时给出新键 `options`、`run_action`。旧参数名和旧返回键作为别名保留到 0.22，新旧参数同时给出且值不同会报错。Codex 声明了全部选项和 fork/review，Pi 声明了 `model`、`model_provider`、`reasoning_effort` 和 fork（见“Pi 的支持范围”），Claude Code 声明了 `model`、`reasoning_effort` 和 fork，agy 声明了 `model`、`reasoning_effort` 和 fork（见下文）。未声明的字段会报 "Unknown … option fields"。
+> 参数改名（AG5 起）：`codex_defaults`、`codex_options` 改为 `options`，`codex_action` 改为 `run_action`；返回值同时给出新键 `options`、`run_action`。0.22 仍兼容旧参数名和旧返回键，新旧参数同时给出且值不同会报错。Codex 声明了全部选项和 fork/review，Pi 声明了 `model`、`model_provider`、`reasoning_effort` 和 fork（见“Pi 的支持范围”），Claude Code 声明了 `model`、`reasoning_effort` 和 fork，agy 声明了 `model`、`reasoning_effort` 和 fork（见下文）。未声明的字段会报 "Unknown … option fields"。
 
 `run_action` 支持 `continue`（新建或继续当前绑定）、`fork`（只 fork 当前明确绑定的 native
 session）和 `review`；review 可用 `review_uncommitted`、`review_base`、`review_commit`、
@@ -400,12 +400,17 @@ agy 沙箱会在工作目录上加一条自己的 AppContainer 访问规则，�
 
 当前实现提供服务器自有 `claude-default` adapter/profile。Claude Code 只在 agent runtime 的
 独立 executable registry 中注册，不会因此成为任意 `run_command`。固定命令使用
-`claude -p --output-format stream-json --verbose --safe-mode --restricted --no-chrome
+`claude -p --output-format stream-json --verbose --safe-mode --no-chrome
 --strict-mcp-config --disable-slash-commands`：`read-only` 用 `plan` 模式、只开放 Read/Glob/Grep；
 `workspace-write` 用 Claude 自己的 `auto` 模式，再开放 Edit/Write 和 shell 工具（`Bash`、`PowerShell`），
 每条命令能不能跑由 Claude 自己判断，tc 只记录。不开放任意 settings/agents/plugins、额外 MCP、`--add-dir`。新会话、同 session resume 与授权 Catalog history
-attach 共用 Codex 已验证的进程、超时、取消、事件分页和 source binding 机制。凭据只进入明确绑定该凭据的 `auth.mode="env"` profile，不会自动透传给默认走本机登录态的
-`claude-default`。真实 CLI 验收应在本机按需执行，见 [开发说明](development.md)。
+attach 共用 Codex 已验证的进程、超时、取消、事件分页和 source binding 机制。
+
+**升级提示**
+
+所有 Claude Code profile 启动时都不再传入 `--restricted`。Claude 可按自身规则加载服务账户的认证和网关设置，例如 `~/.claude/settings.json` 中的 `ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_BASE_URL`。这与 tc 按 profile 注入环境变量是两条独立路径。多个 profile 共用同一用户目录时，请核对各自实际使用的账号和网关。
+
+原先由 `--restricted` 提供的文件工具目录限制也随之移除。`read-only` 限制工具种类，不能保证读取范围仅限工作区。需要严格目录隔离时，请使用受限的系统账户或独立沙箱。真实 CLI 验收见 [开发说明](development.md)。
 
 宿主还可以在 v2 `agent-profiles.json` 中为单独的 Claude profile 设置
 `"claude_command_mode": "trusted-shell"`（缺省 `off`）：在 `auto` 模式之外用 `--allowedTools` 预先放行全部 shell 命令，
@@ -415,7 +420,7 @@ Claude 和 Pi 的 `workspace-write` 会话、以及 trusted-shell，都以宿主
 这类会话要求服务端开启命令执行、会话使用 `workspace-write`；外部工作目录还要求对应
 access-policy 规则显式 `allow_exec=true`。会话创建及每轮启动都会核验，外部规则热重载撤销
 执行权限时会停止受影响的正在运行的会话。远程 `agent_session`/`agent_run` 无法覆盖该档位。
-`workspace_info`、会话及运行状态显示档位，通用字段 `host_command_scope` 为 `host-user` 时表示该会话可执行宿主命令（旧字段 `claude_command_mode`/`claude_command_scope` 保留到 0.22）；热重载结果里撤销的运行数为 `revoked_host_shell_runs`。在 Windows 原生环境中，`trusted-shell` 是
+`workspace_info`、会话及运行状态显示档位，通用字段 `host_command_scope` 为 `host-user` 时表示该会话可执行宿主命令（旧字段 `claude_command_mode`/`claude_command_scope` 在 0.22 中仍受支持）；热重载结果里撤销的运行数为 `revoked_host_shell_runs`。在 Windows 原生环境中，`trusted-shell` 是
 以宿主用户身份执行命令，**不是**文件系统隔离。工作目录和路径白名单不能阻止 Bash 访问
 其他宿主可访问的路径。Codex 和 agy 的命令跑在它们自己的沙箱里，不在此列。
 

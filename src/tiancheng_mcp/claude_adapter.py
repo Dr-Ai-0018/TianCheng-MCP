@@ -238,8 +238,8 @@ class ClaudeCodeAdapter:
             "--output-format",
             "stream-json",
             "--verbose",
+            # --restricted would also hide the user's authentication and gateway settings.
             "--safe-mode",
-            "--restricted",
             "--no-chrome",
             "--strict-mcp-config",
             "--disable-slash-commands",
