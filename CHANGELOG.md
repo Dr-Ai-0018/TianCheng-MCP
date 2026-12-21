@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.20.0]
+
+### Added
+
+- Linux 新增 tc 管理菜单与文本模式，支持查看记录、预览配置变更、备份和恢复。
+- 图片读取支持按次指定时间、像素、输入及输出预算，受本机部署上限约束。Windows 和 Linux 可通过 F 菜单管理默认值。
+- 附件导入支持 expected_size_bytes 和 expected_sha256，校验失败时不创建目标文件。下载仍默认关闭。省略 hosts 时预置精确主机 `files.oaiusercontent.com`，显式列表保持不变。开启下载时须有非空列表。
+
+### Changed
+
+- 图片与附件共用支持取消的 worker 通信逻辑。附件下载拒绝歧义长度和编码头，并显式关闭响应。
+
 ## [0.19.2]
 
 ### Fixed

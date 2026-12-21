@@ -43,5 +43,66 @@ python3 scripts/linux_tunnel_runtime.py stop    --config /absolute/private/tunne
 `connect` 创建或复用该别名，`status` 应显示 `runtime_state=ready` 且
 `process_running=true`、`ready=true`；`stop` 应显示 `runtime_state=stopped`。
 需恢复时再次运行 `connect`。脚本将 Tunnel 的 XDG 配置、状态和数据隔离在
-`runtime_root` 下。当前实现只提供可脚本化的 Linux 运维入口，尚未移植 Windows
-`tc.ps1` 的交互式菜单。Tunnel 连接成功不代表真实 Agent 或 DEV 能力已验收。
+`runtime_root` 下。Tunnel 连接成功不代表真实 Agent 或 DEV 能力已验收。
+
+## tc 管理菜单
+
+菜单定义保存在 `scripts/tui/menus.json`，由 Windows
+PowerShell 渲染器和 Linux `scripts/linux_tui.py` 共同读取。Linux 使用标准库 curses，
+不要求安装 PowerShell 或新增第三方 TUI 框架。默认 `tc` 打开全屏菜单，支持方向键、
+Enter、Home/End、H 帮助、V 详情、R 刷新、Esc/0 返回及结果分页。
+`TERM=dumb` 或显式 `tc --text` 使用兼容文本模式；只读 CLI 保持可脚本化。
+
+Linux 后端接入当前 runtime、白名单、执行记录、执行环境、命令规则、图片/附件、代理、
+Agent 来源和私有 Key 管理。配置显示为 **next_start**，保存不代表运行实例已应用。
+新增配置写入使用文件变化检查、原文备份和 prepared/committed 审计回执；Key 值只在
+私有凭据文件与私有原文备份内，不进入命令参数、界面输出或审计 JSON 正文。
+
+平台差异：Linux 使用官方受管后台 runtime，SSH 退出不会停止服务；不创建 Windows 窗口。
+Key 保存到工作区外的私有文件。Tunnel 浏览器界面通过 SSH 端口转发访问；附件下载支持
+off/direct，不把 Windows Clash Verge 专用方式搬到 Linux。启动设置管理本机程序路径，
+不声称实现 Windows Supervisor 全部恢复参数或开机自启。
+
+升级已有的受管 `tc` 使用 `scripts/install_linux_tui.py`，必须逐一提供已核对的旧配置、
+manager、入口及管理脚本 SHA256，并明确原有三个能力开关。安装器保留原始文件和持久回执，
+把新版界面放入独立版本目录；中途失败恢复已修改的文件，**不启动、停止或重启服务**。
+不能用旧简易菜单的测试结果代替本次 curses/PTY 和升级验收；正式安装状态以本轮独立记录为准。
+
+## 先前的 tc 文本入口
+
+另提供独立的 `scripts/linux_admin.py`，兼容现有 0.19.0 安装。它是 SSH 文本管理入口，
+无需重装服务包，也不会自动开启普通命令、external grants 或热重载。
+
+对于已配置 `formal/tunnel.json` 和对应 `formal/manage.py` 的实例，使用安装了服务包的 Python：
+
+```sh
+/absolute/service/venv/bin/python -I scripts/linux_admin.py \
+  --config "$HOME/.config/tiancheng-mcp/formal/tunnel.json" \
+  --manager "$HOME/.config/tiancheng-mcp/formal/manage.py" install
+```
+
+安装只新建 `formal/admin-menu/linux_admin.py` 和 `~/.local/bin/tc`，已有入口不覆盖。
+脚本保存在正式配置目录的现有拒绝边界内；每次启动从私有配置读取当前 Python 路径，服务升级后
+不必把短命令锁定到旧 venv。请确认登录 shell 的 PATH 包含 `~/.local/bin`。
+
+```sh
+tc                 # 旧安装为编号文本菜单；新版安装后为正式 TUI
+tc status          # 本机 manager 状态，不等于真实 MCP 往返验证
+tc policy          # 白名单菜单
+tc policy-list     # 查看保存的规则
+tc validate        # 校验保存的策略文件
+tc explain /absolute/path --operation read
+tc records         # 最近执行记录；使用正式 runtime_root 下的 XDG 状态目录
+```
+
+白名单菜单提供查看、新增、编辑、启用/禁用、删除、路径权限测试和校验。
+每次保存前显示变更；输入“保存”才会提交，并检查文件是否在预览后改变。
+保存会保留 `.bak`、独立原文备份以及 prepared/committed 审计回执，管理状态在
+`runtime_root` 同级的 `tc-admin` 私有目录中。回执提交失败会明确报告“策略已保存”，不会伪装为取消。
+
+**保存不会自动重载或重启服务。** 可在客户端请求 `access_policy_reload` 应用；也可在菜单选择
+“重启/应用已保存策略”，确认没有活跃 job、受管进程及 Agent，再输入完整确认短语。
+停止和重启要求交互终端；脚本不会从本机 ready 状态推断业务空闲。
+
+白名单不改变 `external_*` 工具是否注册：未开启 external grants 时，授权目录仍可供符合
+read/write 权限的 Agent 会话使用，外部文件工具需按原有启动配置另外启用。

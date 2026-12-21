@@ -11,7 +11,7 @@ from typing import Any, Literal, TypeVar
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations, CallToolResult, TextContent
-from pydantic import ValidationError
+from pydantic import ValidationError, StrictFloat, StrictInt
 
 from . import __version__
 from .agent_adapters import CodexOptionsInput
@@ -220,10 +220,15 @@ def create_server(service: TianChengService) -> MCPServer:
         enabled = getattr(service.media_settings, feature) and (not external or service.external_grants.enabled)
         return mcp.tool(**kwargs) if enabled else lambda fn: fn
 
-    @media_tool(feature='images', description="Read a static PNG/JPEG/WebP relative to the workspace as native image content. Preview scales to at most 1600 px; original preserves bytes up to 4 MiB; metadata returns no pixels. If a job_id is returned, use media_result, not job_result, to obtain pixels.", annotations=READ_ONLY)
-    def read_image(path: str, mode: Literal['preview', 'original', 'metadata'] = 'preview') -> CallToolResult:
+    @media_tool(feature='images', description="Read a static PNG/JPEG/WebP relative to the workspace as native image content. Omitted budgets use deployment defaults (built-in: 30 seconds, 32 MiB source, 1600 px preview, 4 MiB original). Positive per-call overrides must fit deployment maxima; max_edge is preview-only and max_output_bytes is not used by metadata. For background jobs use media_result, not job_result.", annotations=READ_ONLY)
+    def read_image(path: str, mode: Literal['preview', 'original', 'metadata'] = 'preview',
+                   timeout_seconds: StrictFloat | None = None, max_source_bytes: StrictInt | None = None,
+                   max_pixels: StrictInt | None = None, max_output_bytes: StrictInt | None = None,
+                   max_edge: StrictInt | None = None) -> CallToolResult:
         try:
-            return native_media(call('read_image', path, lambda: service.read_image(path, mode)))
+            return native_media(call('read_image', path, lambda: service.read_image(path, mode,
+                timeout_seconds=timeout_seconds, max_source_bytes=max_source_bytes, max_pixels=max_pixels,
+                max_output_bytes=max_output_bytes, max_edge=max_edge)))
         except expected_errors as exc:
             raise ToolError(str(exc)) from exc
 
@@ -268,10 +273,14 @@ def create_server(service: TianChengService) -> MCPServer:
 
     @media_tool(feature='images', external=True, description="Read a static PNG/JPEG/WebP outside the workspace as native image content. Use an absolute path covered by external read policy, or a valid read grant_id. Relative paths with a grant are relative to its root. For background jobs retrieve pixels through media_result.", annotations=READ_ONLY)
     def external_read_image(path: str, mode: Literal['preview', 'original', 'metadata'] = 'preview',
-                            grant_id: str | None = None) -> CallToolResult:
+                            grant_id: str | None = None, timeout_seconds: StrictFloat | None = None,
+                            max_source_bytes: StrictInt | None = None, max_pixels: StrictInt | None = None,
+                            max_output_bytes: StrictInt | None = None, max_edge: StrictInt | None = None) -> CallToolResult:
         try:
             result = call_label('external_read_image', '<external-media>',
-                                lambda: service.read_image(path, mode, external=True, grant_id=grant_id),
+                                lambda: service.read_image(path, mode, external=True, grant_id=grant_id,
+                                    timeout_seconds=timeout_seconds, max_source_bytes=max_source_bytes,
+                                    max_pixels=max_pixels, max_output_bytes=max_output_bytes, max_edge=max_edge),
                                 job_metadata={'grant_id': grant_id} if grant_id else None)
             return native_media(result)
         except expected_errors as exc:
@@ -314,12 +323,15 @@ def create_server(service: TianChengService) -> MCPServer:
         @mcp.tool(description="Import a chat attachment FileRef into the workspace without overwriting. Experimental and locally enabled only. Downloads from locally allowed HTTPS hosts using the locally selected direct or Clash proxy mode, up to 32 MiB; never executes or extracts files. destination is relative with an existing parent, or omitted for a random root .bin file. Reuse the same idempotency_key for retries; background results use job_result.",
                   annotations=OPEN_WORLD_WRITE, meta={'openai/fileParams': ['file']})
         def import_attachment(file: FileReference, idempotency_key: str,
-                              destination: str | None = None) -> dict[str, Any]:
+                              destination: str | None = None, expected_sha256: str | None = None,
+                              expected_size_bytes: StrictInt | None = None) -> dict[str, Any]:
             return call_label('import_attachment', _audit_path(destination),
-                lambda: service.import_attachment(file, destination),
+                lambda: service.import_attachment(file, destination, expected_sha256=expected_sha256,
+                                                  expected_size_bytes=expected_size_bytes),
                 idempotency_key=idempotency_key,
                 idempotency_fingerprint=side_effect_fingerprint('import_attachment',
-                    [file.get('file_id'), destination]))
+                    [file.get('file_id'), destination, expected_sha256.lower() if expected_sha256 else None,
+                     expected_size_bytes]))
 
     @mcp.tool(
         description=(

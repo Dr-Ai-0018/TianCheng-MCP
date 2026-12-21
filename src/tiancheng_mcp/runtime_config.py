@@ -49,6 +49,13 @@ def launcher_config(project_root: Path, local_path: Path | None = None,
                 combined = {**previous, **media}
                 if 'attachments' in media and isinstance(media['attachments'], dict):
                     combined['attachments'] = {**previous.get('attachments', {}), **media['attachments']}
+                if 'image_limits' in media and isinstance(media['image_limits'], dict):
+                    prior_limits = previous.get('image_limits', {})
+                    combined['image_limits'] = {**prior_limits, **media['image_limits']}
+                    for group in ('defaults', 'maximum'):
+                        if group in media['image_limits'] and isinstance(media['image_limits'][group], dict):
+                            combined['image_limits'][group] = {
+                                **prior_limits.get(group, {}), **media['image_limits'][group]}
                 value['media'] = MediaSettings.parse(combined).document()
             if 'observability' in value:
                 capture = value['observability']

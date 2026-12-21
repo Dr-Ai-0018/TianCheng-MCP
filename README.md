@@ -4,7 +4,9 @@
 
 适合在聊天里整理资料、修改代码、查看差异和提交本地仓库。文件保存在你的电脑上；调用工具返回的内容会进入 ChatGPT 对话。
 
-当前版本：`0.19.0`。支持 Windows / PowerShell 7 和原生 Linux。
+当前版本：`0.20.0`。支持 Windows / PowerShell 7 和原生 Linux。
+
+0.20.0 新增 [图片预算与附件完整性校验](manual/media-budgets.md) 和 [Linux 管理菜单](manual/linux.md)。
 
 ## 先跑通一次
 

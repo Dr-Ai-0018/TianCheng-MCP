@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'tui/console.ps1')
 . (Join-Path $PSScriptRoot 'menu-help.ps1')
-function Pause-Tq { if (-not $NoPause) { [void](Read-Host '按回车继续') } }
+function Pause-Tc { if (-not $NoPause) { [void](Read-Host '按回车继续') } }
 
 function Show-PreviewDoctor {
     Show-TuiResult -Title '连接准备检查 / Doctor · 演示' -Lines @(

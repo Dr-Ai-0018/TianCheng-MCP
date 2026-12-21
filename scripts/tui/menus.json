@@ -1,0 +1,548 @@
+{
+  "main": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "运行与连接",
+        "Label": "启动 MCP + Tunnel",
+        "Help": "先 Doctor，再在当前窗口启动；关闭运行窗口会断开连接。"
+      },
+      {
+        "Key": "2",
+        "Group": "运行与连接",
+        "Label": "在新窗口启动",
+        "Help": "在独立 PowerShell 窗口运行；当前控制台仍可操作。"
+      },
+      {
+        "Key": "3",
+        "Group": "运行与连接",
+        "Label": "停止当前 Profile",
+        "Help": "停止选定 Profile 的受管进程；不删除配置或密钥。"
+      },
+      {
+        "Key": "4",
+        "Group": "运行与连接",
+        "Label": "重启当前 Profile",
+        "Help": "停止后在新窗口启动，用于应用已保存的配置。"
+      },
+      {
+        "Key": "5",
+        "Group": "运行与连接",
+        "Label": "检查连接准备",
+        "Help": "执行 Doctor；通过不等于实际文件工具已验收。"
+      },
+      {
+        "Key": "8",
+        "Group": "运行与连接",
+        "Label": "查看状态",
+        "Help": "查看运行、健康、密钥来源和 Git/GCM/gh，不显示 Key 值。"
+      },
+      {
+        "Key": "9",
+        "Group": "运行与连接",
+        "Label": "打开 Tunnel 管理 UI",
+        "Help": "打开正在运行的本机客户端 UI，不是 Platform 创建页面。"
+      },
+      {
+        "Key": "6",
+        "Group": "配置与权限",
+        "Label": "Profile 与权限模式",
+        "Help": "创建/选择 Profile，切换 SAFE、DEV、外部授权和热重载。"
+      },
+      {
+        "Key": "7",
+        "Group": "配置与权限",
+        "Label": "Tunnel Key",
+        "Help": "保存或删除本机 Tunnel 运行 Key；不在网站生成新 Key。"
+      },
+      {
+        "Key": "P",
+        "Group": "配置与权限",
+        "Label": "出站代理",
+        "Help": "修改出站代理；可手动联网检测出口 IP，输入凭据隐藏。"
+      },
+      {
+        "Key": "C",
+        "Group": "配置与权限",
+        "Label": "命令规则与预设",
+        "Help": "选择预设、添加或禁用命令；保存后重启，不自动开启 DEV。"
+      },
+      {
+        "Key": "N",
+        "Group": "配置与权限",
+        "Label": "执行环境",
+        "Help": "选择最小、基础或兼容透传；管理额外变量名称，保存后重启。"
+      },
+      {
+        "Key": "F",
+        "Group": "配置与权限",
+        "Label": "图片与文件交换",
+        "Help": "分别管理图片、实验导出和附件下载；本机保存，重启后生效。"
+      },
+      {
+        "Key": "D",
+        "Group": "配置与权限",
+        "Label": "外部路径权限",
+        "Help": "配置外部目录的浏览、读取、写入和执行权限。"
+      },
+      {
+        "Key": "E",
+        "Group": "工具与维护",
+        "Label": "Agent 与历史来源",
+        "Help": "管理历史 metadata 来源；真实 smoke 需要确认且消耗额度。"
+      },
+      {
+        "Key": "O",
+        "Group": "工具与维护",
+        "Label": "执行记录与诊断导出",
+        "Help": "本机查询持久时间线、结果及记录质量；不启动服务或取消任务。"
+      },
+      {
+        "Key": "A",
+        "Group": "工具与维护",
+        "Label": "启动设置",
+        "Help": "配置程序路径、健康地址、等待时间、自动恢复和连接 TTL。"
+      },
+      {
+        "Key": "B",
+        "Group": "工具与维护",
+        "Label": "安装 / 修复 tc",
+        "Help": "把 tc 安装到用户 PowerShell 7 Profile；重开终端或加载后生效。"
+      }
+    ],
+    "info": {
+      "Note": "退出控制台不停止其他窗口实例；H 查看完整说明。",
+      "Exit": "退出",
+      "Title": "首页"
+    }
+  },
+  "proxy": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "代理配置",
+        "Label": "HTTP 目标代理",
+        "Help": "设置 HTTP 请求的代理 URL；输入隐藏，选 0 保存。"
+      },
+      {
+        "Key": "2",
+        "Group": "代理配置",
+        "Label": "HTTPS 目标代理",
+        "Help": "设置 HTTPS 请求的代理 URL；可使用同一 HTTP 代理，选 0 保存。"
+      },
+      {
+        "Key": "3",
+        "Group": "代理配置",
+        "Label": "NO_PROXY 直连列表",
+        "Help": "设置不经过代理的主机列表，逗号分隔；选 0 保存。"
+      },
+      {
+        "Key": "4",
+        "Group": "代理配置",
+        "Label": "Agent 网络模式",
+        "Help": "off 保持原环境；selective 按 session 选择；always 注入新 session。"
+      },
+      {
+        "Key": "5",
+        "Group": "清除与检查",
+        "Label": "清除 HTTP 代理",
+        "Help": "显式禁用 HTTP 代理，不回退到进程环境；选 0 保存。"
+      },
+      {
+        "Key": "6",
+        "Group": "清除与检查",
+        "Label": "清除 HTTPS 代理",
+        "Help": "显式禁用 HTTPS 代理，不回退到进程环境；选 0 保存。"
+      },
+      {
+        "Key": "7",
+        "Group": "清除与检查",
+        "Label": "清除 NO_PROXY",
+        "Help": "显式清除直连列表，不回退到进程环境；选 0 保存。"
+      },
+      {
+        "Key": "8",
+        "Group": "清除与检查",
+        "Label": "保存并检测出口",
+        "Help": "先保存，再主动访问 api.ipify.org 检查出口；运行实例仍需重启。"
+      }
+    ],
+    "info": {
+      "Note": "本机配置 > 进程环境；更改后运行实例需重启。",
+      "Exit": "保存返回",
+      "Title": "出站代理"
+    }
+  },
+  "profile": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "Profile 配置",
+        "Label": "创建 / 重建 Profile",
+        "Help": "用已有 Tunnel ID 创建；重建同名配置需确认。"
+      },
+      {
+        "Key": "2",
+        "Group": "Profile 配置",
+        "Label": "选择默认 Profile",
+        "Help": "选择以后默认操作的 Profile，不创建 Tunnel、不修改 Key。"
+      },
+      {
+        "Key": "3",
+        "Group": "Profile 配置",
+        "Label": "用官方客户端编辑",
+        "Help": "调用 tunnel-client 编辑所选 Profile。"
+      },
+      {
+        "Key": "4",
+        "Group": "权限模式",
+        "Label": "切换 SAFE",
+        "Help": "SAFE，工作区文件及本地 Git；普通命令和 Agent 运行关闭。"
+      },
+      {
+        "Key": "5",
+        "Group": "权限模式",
+        "Label": "切换 DEV",
+        "Help": "开启工作区命令、远程 Git、Agent；需要确认并重启。"
+      },
+      {
+        "Key": "6",
+        "Group": "权限模式",
+        "Label": "启用外部文件授权",
+        "Help": "GRANTS，按规则/确认访问外部目录；普通命令仍关闭。"
+      },
+      {
+        "Key": "7",
+        "Group": "权限模式",
+        "Label": "外部授权 + Exec",
+        "Help": "增加普通命令和外部执行；需要明确确认并重启。"
+      },
+      {
+        "Key": "8",
+        "Group": "策略更新",
+        "Label": "开启热重载",
+        "Help": "批准后可当场扩大外部白名单；保留高权限确认。"
+      },
+      {
+        "Key": "9",
+        "Group": "策略更新",
+        "Label": "关闭热重载",
+        "Help": "保存为冷重载；运行实例需重启应用此模式。"
+      }
+    ],
+    "info": {
+      "Note": "模式只写启动配置；SAFE 允许文件修改，切换后需重启。",
+      "Exit": "返回",
+      "Title": "Profile 与权限模式"
+    }
+  },
+  "key": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "保存 Key",
+        "Label": "仅当前进程",
+        "Help": "仅当前 PowerShell 进程有效，退出后不保留。"
+      },
+      {
+        "Key": "2",
+        "Group": "保存 Key",
+        "Label": "Windows 用户环境",
+        "Help": "保存到用户环境，本控制台更新当前值，新终端继承。"
+      },
+      {
+        "Key": "3",
+        "Group": "保存 Key",
+        "Label": "项目 .env",
+        "Help": "明文保存到项目 .env，尝试收紧 ACL；隐藏输入。"
+      },
+      {
+        "Key": "4",
+        "Group": "移除 Key",
+        "Label": "删除用户环境 Key",
+        "Help": "需要 DELETE 确认；也清除当前进程值。"
+      },
+      {
+        "Key": "5",
+        "Group": "移除 Key",
+        "Label": "删除项目 .env",
+        "Help": "整个 .env 被删除，其他变量也会丢失；也清除进程值。"
+      }
+    ],
+    "info": {
+      "Note": "优先级：当前进程 > 用户环境 > .env；保存后仍需验证权限。",
+      "Exit": "返回",
+      "Title": "Tunnel Key"
+    }
+  },
+  "commands": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "预设与规则",
+        "Label": "选择命令预设",
+        "Help": "minimal / balanced / elevated / unrestricted，保留本机添加和禁用。"
+      },
+      {
+        "Key": "2",
+        "Group": "预设与规则",
+        "Label": "添加内置工具别名",
+        "Help": "为已识别的内置工具添加允许任意参数的别名。"
+      },
+      {
+        "Key": "3",
+        "Group": "预设与规则",
+        "Label": "添加自定义规则",
+        "Help": "添加受信程序和参数规则；单行 JSON 输入隐藏。"
+      },
+      {
+        "Key": "4",
+        "Group": "本机覆盖",
+        "Label": "禁用命令",
+        "Help": "禁用优先于默认预设和本机添加。"
+      },
+      {
+        "Key": "5",
+        "Group": "本机覆盖",
+        "Label": "撤销禁用",
+        "Help": "撤销本机禁用，不会删除同名自定义规则。"
+      },
+      {
+        "Key": "6",
+        "Group": "本机覆盖",
+        "Label": "移除本机添加",
+        "Help": "移除本机规则，同名默认预设规则会恢复。"
+      },
+      {
+        "Key": "8",
+        "Group": "恢复",
+        "Label": "恢复默认策略",
+        "Help": "清除本机添加和禁用；需要 RESET 确认。"
+      }
+    ],
+    "info": {
+      "Note": "显示 next_start 配置；重启生效，不自动开启 DEV。",
+      "Exit": "返回",
+      "Title": "命令规则与预设"
+    }
+  },
+  "policy": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "路径规则",
+        "Label": "新增外部路径规则",
+        "Help": "添加宿主批准的路径规则；deny/browse/read/write/full 范围不同。"
+      },
+      {
+        "Key": "2",
+        "Group": "路径规则",
+        "Label": "删除规则",
+        "Help": "删除所选规则，运行实例需 reload 或重启。"
+      },
+      {
+        "Key": "3",
+        "Group": "路径规则",
+        "Label": "编辑 / 启用 / 禁用",
+        "Help": "保存前验证并保留备份，运行实例需 reload 或重启。"
+      },
+      {
+        "Key": "4",
+        "Group": "诊断",
+        "Label": "解释路径权限",
+        "Help": "只解释权限，不读取文件或授予新权限。"
+      },
+      {
+        "Key": "5",
+        "Group": "诊断",
+        "Label": "验证策略",
+        "Help": "验证本机配置并提示 reload，不自动修改运行实例。"
+      }
+    ],
+    "info": {
+      "Note": "外部文件工具还需 GRANTS；写权限不自动授予执行权限。",
+      "Exit": "返回",
+      "Title": "外部路径权限"
+    }
+  },
+  "agents": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "历史来源",
+        "Label": "添加会话来源",
+        "Help": "显式添加 provider 目录，只索引 metadata，不保存正文。"
+      },
+      {
+        "Key": "2",
+        "Group": "历史来源",
+        "Label": "启用 / 禁用来源",
+        "Help": "修改来源启用状态，不删除原始 Agent 会话文件。"
+      },
+      {
+        "Key": "3",
+        "Group": "历史来源",
+        "Label": "删除来源配置",
+        "Help": "删除来源配置，不删除原始 Agent 会话文件。"
+      },
+      {
+        "Key": "4",
+        "Group": "验证与索引",
+        "Label": "验证配置",
+        "Help": "检查来源及目录边界，不发送模型请求。"
+      },
+      {
+        "Key": "5",
+        "Group": "验证与索引",
+        "Label": "刷新来源索引",
+        "Help": "刷新一个来源的 metadata，可能转后台任务。"
+      },
+      {
+        "Key": "6",
+        "Group": "验证与索引",
+        "Label": "重建 Catalog",
+        "Help": "需先停止 MCP/Tunnel；旧索引库保留备份。"
+      },
+      {
+        "Key": "7",
+        "Group": "真实运行检查",
+        "Label": "Agent smoke",
+        "Help": "真实 CLI/模型检查，需要确认词，会消耗模型额度。"
+      }
+    ],
+    "info": {
+      "Note": "来源只索引 metadata；Agent 运行另需 DEV、原生 CLI 和登录态。",
+      "Exit": "返回",
+      "Title": "Agent 与历史来源"
+    }
+  },
+  "environment": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "环境等级",
+        "Label": "选择环境等级",
+        "Help": "minimal 精简；basic 推荐；inherit 继承父环境，需本机明确确认。"
+      },
+      {
+        "Key": "2",
+        "Group": "额外变量",
+        "Label": "添加允许变量",
+        "Help": "只保存名称；已有父环境值优先，Windows 非 SAFE 可从 .env 补值。"
+      },
+      {
+        "Key": "3",
+        "Group": "额外变量",
+        "Label": "移除配置允许项",
+        "Help": "只删除本页配置；旧文件允许项保持不变，可用禁止项覆盖。"
+      },
+      {
+        "Key": "4",
+        "Group": "额外变量",
+        "Label": "禁止变量",
+        "Help": "禁止优先于允许和继承；系统强制变量不可禁止。"
+      },
+      {
+        "Key": "5",
+        "Group": "额外变量",
+        "Label": "撤销禁止",
+        "Help": "撤销本页禁止项，不自动允许基础名单以外的变量。"
+      },
+      {
+        "Key": "8",
+        "Group": "恢复",
+        "Label": "恢复基础默认",
+        "Help": "清空本页允许和禁止项，恢复 basic；旧白名单文件保留。"
+      }
+    ],
+    "info": {
+      "Note": "每次操作校验后保存；重启生效。清空额外名单不是零环境变量。",
+      "Exit": "返回",
+      "Title": "执行环境"
+    }
+  },
+  "media": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "能力开关",
+        "Label": "图片读取",
+        "Help": "开关工作区及已授权外部图片工具，不开启命令执行。"
+      },
+      {
+        "Key": "2",
+        "Group": "能力开关",
+        "Label": "原文件导出 · 实验",
+        "Help": "默认关闭；临时资源链接，下载支持需要客户端验收。"
+      },
+      {
+        "Key": "3",
+        "Group": "附件来源",
+        "Label": "附件下载 · 实验",
+        "Help": "默认 off；可选直连或 Windows Clash Verge 专用代理，均需精确允许主机。"
+      },
+      {
+        "Key": "4",
+        "Group": "图片预算",
+        "Label": "默认值与部署上限",
+        "Help": "分别管理默认值和单次参数可用的最大预算；字节、像素、时间和边长均须为正数。保存后重启生效。"
+      }
+    ],
+    "info": {
+      "Note": "显示 next_start；保存后重启生效。导出/附件默认关闭，真实附件导入仍待验收。",
+      "Exit": "返回",
+      "Title": "图片与文件交换"
+    }
+  },
+  "records": {
+    "items": [
+      {
+        "Key": "1",
+        "Group": "记录状态",
+        "Label": "存储与捕获配置",
+        "Help": "查询记录可读性及 next_start 配置；运行模式无法离线确认。"
+      },
+      {
+        "Key": "2",
+        "Group": "历史查询",
+        "Label": "操作列表",
+        "Help": "读取一页摘要；仅对本页扫描范围排序。"
+      },
+      {
+        "Key": "3",
+        "Group": "历史查询",
+        "Label": "筛选操作",
+        "Help": "按 tool、provider、status 或 since 查询，留空忽略。"
+      },
+      {
+        "Key": "4",
+        "Group": "历史查询",
+        "Label": "操作详情",
+        "Help": "按 operation 或关联资源 ID 查看；详情只能读取已经捕获的片段。"
+      },
+      {
+        "Key": "5",
+        "Group": "历史查询",
+        "Label": "下一页",
+        "Help": "沿当前查询绑定游标继续，淘汰或缺口保持可见。"
+      },
+      {
+        "Key": "6",
+        "Group": "实时查看",
+        "Label": "持续查看",
+        "Help": "读取同一时间线；Ctrl+C 结束查看，不取消业务任务。"
+      },
+      {
+        "Key": "7",
+        "Group": "本机导出",
+        "Label": "预览并导出诊断",
+        "Help": "先展示范围和大小，再确认写入私有目录；默认摘要且不覆盖。"
+      }
+    ],
+    "info": {
+      "Note": "只读查询持久记录；导出另行确认，不代表任务完整或服务在线。",
+      "Exit": "返回",
+      "Title": "执行记录"
+    }
+  }
+}

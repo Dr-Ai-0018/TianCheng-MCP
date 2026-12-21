@@ -15,8 +15,9 @@ def explain(project_root: Path, local: Path) -> dict:
     settings = MediaSettings.parse(launcher_config(project_root, local)['media'])
     return {**settings.document(), 'configuration_role': 'next_start', 'runtime_configuration': 'unknown',
             'experimental': ['exports', 'attachments'], 'restart_required': True,
-            'limits': {'image_source_bytes': 32*1024*1024, 'export_bytes': 4*1024*1024,
-                       'attachment_bytes': 32*1024*1024, 'result_ttl_seconds': 900}}
+            'limits': {'image_source_bytes': settings.image_limits.defaults.source_bytes,
+                       'export_bytes': 4*1024*1024, 'attachment_bytes': 32*1024*1024,
+                       'result_ttl_seconds': settings.image_limits.result_ttl_seconds}}
 
 
 def edit(project_root: Path, local: Path, action: str, value: str, hosts: list[str] | None = None,
@@ -28,6 +29,16 @@ def edit(project_root: Path, local: Path, action: str, value: str, hosts: list[s
     if action in ('images', 'exports'):
         if value not in ('on', 'off'): raise ValueError('Media switch must be on/off')
         document[action] = value == 'on'
+    elif action == 'image-limits':
+        patch = json.loads(value)
+        if not isinstance(patch, dict):
+            raise ValueError('Image budget patch must be an object')
+        limits = document['image_limits']
+        for key, item in patch.items():
+            if key in ('defaults', 'maximum') and isinstance(item, dict):
+                limits[key] = {**limits[key], **item}
+            else:
+                limits[key] = item
     elif action == 'attachments':
         document['attachments'] = {'mode': value, 'hosts': hosts if hosts is not None else document['attachments']['hosts']}
         saved_proxy = proxy_url if proxy_url is not None else config['media']['attachments'].get('proxy_url')
@@ -52,7 +63,7 @@ def main():
     parser.add_argument('--local', type=Path, required=True)
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('status')
-    for action in ('images', 'exports', 'attachments'):
+    for action in ('images', 'exports', 'attachments', 'image-limits'):
         sub = commands.add_parser(action)
         sub.add_argument('value')
         if action == 'attachments':

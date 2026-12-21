@@ -66,7 +66,7 @@ def test_workspace_cannot_be_admin_config_destination(tmp_path):
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows launcher')
-def test_real_tq_media_json_reads_isolated_configuration(tmp_path):
+def test_real_tc_media_json_reads_isolated_configuration(tmp_path):
     from scripts.local_runtime import powershell_path
     root = Path(__file__).resolve().parents[1]
     local = configured(tmp_path)

@@ -30,9 +30,11 @@ def test_proxy_settings_require_local_explicit_endpoint():
     value = {'attachments': {'mode': 'clash_proxy', 'hosts': list(HOSTS),
                              'proxy_url': 'http://127.0.0.1:7897'}}
     assert MediaSettings.parse(value).document()['attachments'] == value['attachments']
-    for missing in ('hosts', 'proxy_url'):
+    for missing in ('proxy_url',):
         document = json.loads(json.dumps(value)); del document['attachments'][missing]
         with pytest.raises(ValueError): MediaSettings.parse(document)
+    document = json.loads(json.dumps(value)); del document['attachments']['hosts']
+    assert MediaSettings.parse(document).attachment_hosts == ('files.oaiusercontent.com',)
 
 
 def pipe_response(monkeypatch, body, status=200):

@@ -97,3 +97,32 @@ def test_linux_command_rejects_invalid_capture_policy_before_client_launch(tmp_p
     config.update(launcher_local_config=str(local))
     with pytest.raises(ValueError):
         module['_command'](config, 'connect')
+
+
+def test_linux_tui_configuration_is_forwarded_with_exact_capabilities(tmp_path):
+    module=runpy.run_path(str(Path(__file__).resolve().parents[1]/'scripts/linux_tunnel_runtime.py'))
+    local=tmp_path/'launcher.json'
+    workspace=tmp_path/'workspace';workspace.mkdir()
+    policy=tmp_path/'command-policy.json'
+    local.write_text(json.dumps({'commandPolicyPath':str(policy),
+        'executionEnvironment':{'mode':'minimal','allow':['SYNTHETIC_NAME'],'deny':['HOME']},
+        'media':{'images':False,'exports':True},'private_secret':'MUST_NOT_LEAK'}))
+    config={k:str(tmp_path/k) for k in module['PATH_FIELDS']}
+    config.update(launcher_local_config=str(local),workspace=str(workspace),alias='fixture',profile='fixture',tunnel_id='tunnel_fixture',
+                  capabilities={'allow_exec':True,'allow_external_grants':False,'allow_policy_hot_reload':True})
+    command=module['_command'](config,'connect')
+    mcp=shlex.split(command[command.index('--mcp-command')+1])
+    assert mcp.count('--allow-exec')==1 and '--allow-external-grants' not in mcp
+    assert mcp.count('--allow-policy-hot-reload')==1
+    assert mcp[mcp.index('--exec-env-mode')+1]=='minimal'
+    assert mcp[mcp.index('--pass-env')+1]=='SYNTHETIC_NAME'
+    assert mcp[mcp.index('--deny-env')+1]=='HOME'
+    assert mcp[mcp.index('--command-policy')+1]==str(policy)
+    assert json.loads(mcp[mcp.index('--media-config')+1])['images'] is False
+    assert 'MUST_NOT_LEAK' not in ' '.join(command)
+
+
+@pytest.mark.parametrize('value',[None,{'allow_exec':'false'},{'allow_exec':1},{'unknown':True}])
+def test_linux_runtime_rejects_ambiguous_capabilities(value):
+    module=runpy.run_path(str(Path(__file__).resolve().parents[1]/'scripts/linux_tunnel_runtime.py'))
+    with pytest.raises(ValueError):module['_capabilities']({'capabilities':value})

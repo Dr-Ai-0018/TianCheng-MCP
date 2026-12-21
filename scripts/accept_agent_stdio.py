@@ -134,7 +134,7 @@ class Acceptance:
         sid = session["session_id"]
         self.record(f"{tag}.session_created", bool(sid), session.get("provider"))
 
-        token1 = f"TQ-{tag.upper()}-ONE"
+        token1 = f"TC-{tag.upper()}-ONE"
         run1 = await self.must(
             "agent_run",
             {
@@ -184,7 +184,7 @@ class Acceptance:
         native1 = final1.get("native_session_id")
         self.record(f"{tag}.native_session_bound", bool(native1), native1)
 
-        token2 = f"TQ-{tag.upper()}-TWO"
+        token2 = f"TC-{tag.upper()}-TWO"
         run2 = await self.must(
             "agent_run",
             {
@@ -280,7 +280,7 @@ class Acceptance:
             },
         )
         sid = session["session_id"]
-        token = f"TQ-{tag.upper()}-RO"
+        token = f"TC-{tag.upper()}-RO"
         run = await self.must(
             "agent_run",
             {

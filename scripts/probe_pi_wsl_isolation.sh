@@ -35,7 +35,7 @@ common=(
 bwrap "${common[@]}" --ro-bind "$scratch/workspace" /workspace \
   /usr/bin/sh -ec '
     test "$(cat /workspace/allowed.txt)" = allowed
-    test ! -e /mnt/c && test ! -e /mnt/e/0software
+    test ! -e /mnt/c && test ! -e /mnt/e
     test ! -e /proc/self/environ
     test ! -e "$OUTSIDE_CANARY"
     if cat "$OUTSIDE_CANARY" >/dev/null 2>&1; then exit 10; fi
@@ -49,7 +49,7 @@ test "$(cat "$scratch/outside.txt")" = outside-canary
 
 bwrap "${common[@]}" --bind "$scratch/workspace" /workspace \
   /usr/bin/sh -ec '
-    test ! -e /mnt/c && test ! -e /mnt/e/0software
+    test ! -e /mnt/c && test ! -e /mnt/e
     test ! -e /proc/self/environ
     test ! -e "$OUTSIDE_CANARY"
     if cat /workspace/outside-link >/dev/null 2>&1; then exit 15; fi

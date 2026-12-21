@@ -62,6 +62,6 @@ function Show-EnvironmentMenu {
                 Write-Host '配置已校验并保存；已有实例未改变，重启 MCP/Tunnel 后生效。' -ForegroundColor Green
             }
         } catch { Write-Host $_.Exception.Message -ForegroundColor Red }
-        Pause-Tq
+        Pause-Tc
     }
 }

@@ -100,7 +100,7 @@ $script:keys=[Collections.Generic.Queue[string]]::new()
 $script:reads=0; $script:pauses=0
 function Test-TuiConsole { $true }
 function Read-TuiChoice { $script:keys.Dequeue() }
-function Pause-Tq { $script:pauses++ }
+function Pause-Tc { $script:pauses++ }
 $status=@(Get-TuiStatusLines { $script:reads++; Write-Host 'cached status' })
 $textOnly=$false
 $choice=Read-LauncherMenuChoice -Page key -Status $status -TextOnly ([ref]$textOnly) 6>$null

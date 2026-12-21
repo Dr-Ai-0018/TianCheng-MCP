@@ -30,7 +30,7 @@ class MediaStore:
         self._lock = threading.Lock()
         self._closed = False
 
-    def add(self, payload: dict, authorize: Callable[[], Path]) -> dict:
+    def add(self, payload: dict, authorize: Callable[[], Path], *, limits: ImageLimits = ImageLimits()) -> dict:
         size = len(json.dumps(payload).encode('utf-8'))
         with self._lock:
             if self._closed:
@@ -40,7 +40,7 @@ class MediaStore:
             if len(self._entries) >= self.max_items or sum(item[1] for item in self._entries.values()) + size > self.max_bytes:
                 raise ValueError('Media result cache is full; retry after results expire')
             key = secrets.token_urlsafe(24)
-            self._entries[key] = (now + self.ttl, size, payload, authorize)
+            self._entries[key] = (now + self.ttl, size, payload, authorize, limits)
         return {'media_id': key}
 
     def response(self, media_id: str) -> CallToolResult:
@@ -49,16 +49,16 @@ class MediaStore:
             if item is None or item[0] <= time.monotonic():
                 self._entries.pop(media_id, None)
                 raise ValueError('Unknown or expired media result')
-        _, _, payload, authorize = item
+        _, _, payload, authorize, limits = item
         path = authorize()
-        current = bounded_file_read(path, ImageLimits().source_bytes)
+        current = bounded_file_read(path, limits.source_bytes)
         if hashlib.sha256(current).hexdigest() != payload['metadata']['source_sha256']:
             raise ValueError('Media source changed; read the image again')
         authorize()  # Permissions may have expired during the bounded read.
         with self._lock:
             if item[0] <= time.monotonic() or self._entries.get(media_id) is not item:
                 raise ValueError('Unknown or expired media result')
-        return image_result(payload)
+        return image_result(payload, limits=limits)
 
     def clear(self) -> None:
         with self._lock:

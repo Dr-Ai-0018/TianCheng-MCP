@@ -24,7 +24,7 @@
   "media": {
     "images": true,
     "exports": false,
-    "attachments": {"mode": "off", "hosts": []}
+    "attachments": {"mode": "off", "hosts": ["files.oaiusercontent.com"]}
   },
   "proxy": {
     "http": "",

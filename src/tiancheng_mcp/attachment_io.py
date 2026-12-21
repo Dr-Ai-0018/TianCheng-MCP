@@ -21,6 +21,7 @@ from urllib.parse import urljoin, urlsplit
 from typing_extensions import NotRequired, TypedDict
 
 from .jobs import JobCancelled
+from .worker_io import communicate_worker
 from .attachment_proxy import ClashResolver, ProxyHTTPSConnection, ProxyTransportError
 from .media_config import validate_attachment_proxy
 
@@ -31,6 +32,14 @@ class DownloadLimits:
     seconds: float = 60
     connect_seconds: float = 5
     redirects: int = 3
+
+    def __post_init__(self):
+        from .media_limits import positive
+        positive(self.source_bytes, 'attachment source_bytes')
+        positive(self.seconds, 'attachment seconds', integer=False)
+        positive(self.connect_seconds, 'attachment connect_seconds', integer=False)
+        if isinstance(self.redirects, bool) or not isinstance(self.redirects, int) or not 0 <= self.redirects <= 10:
+            raise ValueError('Attachment redirects must be an integer from 0 to 10')
 
 
 _SLOTS = threading.BoundedSemaphore(2)
@@ -145,6 +154,7 @@ def stream_attachment(url: str, hosts: tuple[str, ...], output, limits: Download
         address = checked_addresses(resolver.addresses(host)) if resolver else public_address(host)
         connection = (ProxyHTTPSConnection(host, address, limits.connect_seconds, proxy_url)
                       if resolver else PinnedHTTPSConnection(host, address, limits.connect_seconds))
+        response = None
         try:
             connection.request('GET', target, headers={'Host': host, 'Accept-Encoding': 'identity'})
             response = connection.getresponse()
@@ -161,7 +171,12 @@ def stream_attachment(url: str, hosts: tuple[str, ...], output, limits: Download
             if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
                 raise DownloadError('Compressed attachment transport is not supported')
             lengths = response.headers.get_all('Content-Length') or []
-            if len(lengths) > 1 or (lengths and not lengths[0].isdigit()):
+            encodings = response.headers.get_all('Transfer-Encoding') or []
+            if (len(encodings) > 1 or encodings and encodings[0].lower() != 'chunked' or
+                    lengths and encodings):
+                raise DownloadError('Ambiguous attachment transfer framing')
+            if len(lengths) > 1 or (lengths and (not lengths[0].isascii() or
+                    not lengths[0].isdigit() or len(lengths[0]) > 20)):
                 raise DownloadError('Invalid attachment content length')
             declared = int(lengths[0]) if lengths else None
             if declared is not None and declared > limits.source_bytes:
@@ -176,7 +191,11 @@ def stream_attachment(url: str, hosts: tuple[str, ...], output, limits: Download
                 raise DownloadError('Attachment transfer was incomplete')
             return total
         finally:
-            connection.close()
+            try:
+                if response is not None:
+                    response.close()
+            finally:
+                connection.close()
     raise DownloadError('Attachment redirect limit exceeded')
 
 
@@ -197,23 +216,18 @@ def download_attachment(url: str, hosts: tuple[str, ...], *, cancel: threading.E
     try:
         check()
         with tempfile.TemporaryFile('w+b') as output:
+            request = {'url': url, 'hosts': hosts, 'limits': asdict(limits)}
+            if proxy_url is not None:
+                request.update(proxy_url=proxy_url, controller_appdata=os.environ.get('APPDATA', ''))
+            payload = json.dumps(request).encode('utf-8')
+            if len(payload) > 65536:
+                raise DownloadError('Attachment request exceeds protocol byte limit')
             child = subprocess.Popen([sys.executable, '-I', '-m', 'tiancheng_mcp.attachment_io', '--worker'],
                 stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL,
                 env={name: value for name, value in os.environ.items()
                      if name.upper() in {'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'}},
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-            request = {'url': url, 'hosts': hosts, 'limits': asdict(limits)}
-            if proxy_url is not None:
-                request.update(proxy_url=proxy_url, controller_appdata=os.environ.get('APPDATA', ''))
-            payload = json.dumps(request).encode('utf-8')
-            first = True
-            while True:
-                check()
-                try:
-                    child.communicate(input=payload if first else None, timeout=0.05)
-                    break
-                except subprocess.TimeoutExpired:
-                    first = False
+            communicate_worker(child, payload, check)
             check()
             if child.returncode:
                 messages = {10: 'Attachment source rejected by URL/DNS/size policy',

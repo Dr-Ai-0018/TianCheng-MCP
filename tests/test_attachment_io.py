@@ -64,6 +64,7 @@ class Response:
         for key, value in headers.items(): self.headers[key.replace('_', '-')] = value
     def getheader(self, name, default=None): return self.headers.get(name, default)
     def read(self, amount): return self.stream.read(amount)
+    def close(self): self.stream.close()
 
 
 def transport(monkeypatch, responses):

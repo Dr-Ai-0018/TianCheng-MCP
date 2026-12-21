@@ -23,6 +23,16 @@ PATH_FIELDS = (
     "agent_env_file", "launcher_local_config",
 )
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+CAPABILITY_FLAGS = {"allow_exec": "--allow-exec", "allow_external_grants": "--allow-external-grants",
+                    "allow_policy_hot_reload": "--allow-policy-hot-reload"}
+
+
+def _capabilities(config):
+    value = config.get('capabilities', {})
+    if (not isinstance(value, dict) or set(value) - CAPABILITY_FLAGS.keys()
+            or any(type(flag) is not bool for flag in value.values())):
+        raise ValueError('capabilities must contain only explicit boolean capability flags')
+    return value
 
 
 def _within(path: Path, root: Path) -> bool:
@@ -35,6 +45,7 @@ def _load_config(path: Path) -> dict[str, object]:
     config = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise ValueError("config must be a JSON object")
+    _capabilities(config)
     for field in PATH_FIELDS:
         value = config.get(field)
         if not isinstance(value, str) or not Path(value).is_absolute():
@@ -118,6 +129,19 @@ def _command(config: dict[str, object], action: str) -> list[str]:
             raise ValueError("launcher local config must be an object")
         capture = CaptureSettings.parse(local.get("observability")).document()
         mcp.extend(["--observability-config", json.dumps(capture, ensure_ascii=True)])
+        from tiancheng_mcp.execution_environment import EnvironmentPolicy
+        from tiancheng_mcp.media_config import MediaSettings
+        environment = EnvironmentPolicy.parse(local.get('executionEnvironment'))
+        mcp.extend(['--exec-env-mode', environment.mode])
+        for name in environment.allow: mcp.extend(['--pass-env', name])
+        for name in environment.deny: mcp.extend(['--deny-env', name])
+        mcp.extend(['--media-config', json.dumps(MediaSettings.parse(local.get('media')).document(), ensure_ascii=True)])
+        if policy_path := local.get('commandPolicyPath'):
+            from tiancheng_mcp.command_policy import trusted_path
+            if not isinstance(policy_path, str): raise ValueError('commandPolicyPath must be a path string')
+            mcp.extend(['--command-policy', str(trusted_path(Path(policy_path), Path(str(config['workspace'])), 'Command policy'))])
+        for name, enabled in _capabilities(config).items():
+            if enabled: mcp.append(CAPABILITY_FLAGS[name])
         command.extend(["--alias", str(config["alias"]),
                         "--tunnel-id", str(config["tunnel_id"]),
                         "--runtime-api-key", "env:CONTROL_PLANE_API_KEY",

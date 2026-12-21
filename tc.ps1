@@ -1425,7 +1425,7 @@ function Edit-ProxySettingsInteractive {
             default { Write-Host '无效选择。' -ForegroundColor Yellow }
         }
         if ($changed) { $script:ProxyProbeResult = $null }
-        if ($rich -and $choice -ne 'h') { Pause-Tq }
+        if ($rich -and $choice -ne 'h') { Pause-Tc }
     }
 }
 
@@ -1528,7 +1528,7 @@ function Show-CommandPolicyMenu {
             }
             if (-not $cancelled) { Write-Host '命令策略已保存；重启 MCP 后生效，SAFE/DEV 总开关不变。' -ForegroundColor Green }
         } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
-        if ($menu.Rich) { Pause-Tq }
+        if ($menu.Rich) { Pause-Tc }
     }
 }
 
@@ -1835,14 +1835,14 @@ function Show-AccessPolicyMenu {
         $choice=$menu.Choice
         if ($choice -eq 'r') { continue }
         switch ($choice) {
-            '1' { Add-AccessPolicyRuleInteractive; Pause-Tq }
-            '2' { Remove-AccessPolicyRuleInteractive; Pause-Tq }
-            '3' { Edit-AccessPolicyRuleInteractive; Pause-Tq }
-            '4' { Explain-AccessPolicyInteractive; Pause-Tq }
-            '5' { Validate-AccessPolicyInteractive; Pause-Tq }
+            '1' { Add-AccessPolicyRuleInteractive; Pause-Tc }
+            '2' { Remove-AccessPolicyRuleInteractive; Pause-Tc }
+            '3' { Edit-AccessPolicyRuleInteractive; Pause-Tc }
+            '4' { Explain-AccessPolicyInteractive; Pause-Tc }
+            '5' { Validate-AccessPolicyInteractive; Pause-Tc }
             'h' { Show-MenuHelp -Section 'policy' }
             '0' { return }
-            default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tq }
+            default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tc }
         }
     }
 }
@@ -2121,25 +2121,25 @@ function Show-AgentSourceMenu {
         if ($choice -eq 'r') { continue }
         try {
             switch ($choice) {
-                '1' { Add-AgentSourceInteractive -Config $Config; Pause-Tq }
-                '2' { Toggle-AgentSourceInteractive -Config $Config; Pause-Tq }
-                '3' { Remove-AgentSourceInteractive -Config $Config; Pause-Tq }
-                '4' { [void](Invoke-AgentSourceAdmin -Config $Config -Arguments @('validate')); Write-Host 'Agent source policy 验证通过。' -ForegroundColor Green; Pause-Tq }
-                '5' { Refresh-AgentSourceInteractive -Config $Config; Pause-Tq }
-                '6' { Rebuild-AgentCatalogInteractive -Config $Config; Pause-Tq }
-                '7' { Invoke-AgentSmokeInteractive -Config $Config; Pause-Tq }
+                '1' { Add-AgentSourceInteractive -Config $Config; Pause-Tc }
+                '2' { Toggle-AgentSourceInteractive -Config $Config; Pause-Tc }
+                '3' { Remove-AgentSourceInteractive -Config $Config; Pause-Tc }
+                '4' { [void](Invoke-AgentSourceAdmin -Config $Config -Arguments @('validate')); Write-Host 'Agent source policy 验证通过。' -ForegroundColor Green; Pause-Tc }
+                '5' { Refresh-AgentSourceInteractive -Config $Config; Pause-Tc }
+                '6' { Rebuild-AgentCatalogInteractive -Config $Config; Pause-Tc }
+                '7' { Invoke-AgentSmokeInteractive -Config $Config; Pause-Tc }
                 'h' { Show-MenuHelp -Section 'agents' }
                 '0' { return }
-                default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tq }
+                default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tc }
             }
         } catch {
             Write-Host "操作失败：$($_.Exception.Message)" -ForegroundColor Red
-            Pause-Tq
+            Pause-Tc
         }
     }
 }
 
-function Pause-Tq {
+function Pause-Tc {
     if (-not $NoPause) { [void](Read-Host '按回车继续') }
 }
 
@@ -2174,7 +2174,7 @@ function Show-KeyMenu {
             '0' { return }
             default { Write-Host '无效选择。' -ForegroundColor Yellow }
         }
-        if ($menu.Rich -and $choice -ne 'h') { Pause-Tq }
+        if ($menu.Rich -and $choice -ne 'h') { Pause-Tc }
     }
 }
 
@@ -2243,7 +2243,7 @@ function Show-ProfileMenu {
             '0' { return }
             default { Write-Host '无效选择。' -ForegroundColor Yellow }
         }
-        if ($menu.Rich -and $choice -ne 'h') { Pause-Tq }
+        if ($menu.Rich -and $choice -ne 'h') { Pause-Tc }
     }
 }
 
@@ -2262,7 +2262,7 @@ function Show-MainMenu {
         } catch {
             $menu=Read-LauncherMenuChoice -Page main -Status @('启动配置读取失败 · 操作不可用 · R 重试 / 0 退出') -TextOnly ([ref]$textOnly)
             if ($menu.Choice -eq '0') { return }
-            if ($menu.Choice -ne 'r') { Write-Host '请先修复本机启动配置。'; Pause-Tq }
+            if ($menu.Choice -ne 'r') { Write-Host '请先修复本机启动配置。'; Pause-Tc }
             continue
         }
         $statusLines=@(Get-TuiStatusLines -CacheKey 'main' {
@@ -2287,17 +2287,17 @@ function Show-MainMenu {
         try {
             switch ($choice) {
                 '1' { Start-TunnelForeground -Config $config -Name $selected -SkipDoctorCheck:$false -ExecAlreadyAllowed:$false }
-                '2' { Start-TunnelWindow -Config $config -Name $selected -ExecAlreadyAllowed:$false; Pause-Tq }
-                '3' { [void](Stop-TunnelProfile -Config $config -Name $selected -Confirmed:$false); Pause-Tq }
-                '4' { Restart-TunnelProfile -Config $config -Name $selected -Confirmed:$false; Pause-Tq }
+                '2' { Start-TunnelWindow -Config $config -Name $selected -ExecAlreadyAllowed:$false; Pause-Tc }
+                '3' { [void](Stop-TunnelProfile -Config $config -Name $selected -Confirmed:$false); Pause-Tc }
+                '4' { Restart-TunnelProfile -Config $config -Name $selected -Confirmed:$false; Pause-Tc }
                 '5' { Show-DoctorResult -Config $config -Name $selected }
                 '6' { Show-ProfileMenu -Config $config }
                 '7' { Show-KeyMenu -Config $config }
                 '8' { Show-TuiResult -Title '完整状态' -Lines @(Get-TuiStatusLines -CacheKey full-status { Show-Status -Config $config }) }
-                '9' { Open-AdminUi -Config $config; Pause-Tq }
-                { $_ -match '^(?i)a$' } { Edit-SettingsInteractive -Config $config; Pause-Tq }
-                { $_ -match '^(?i)p$' } { Edit-ProxySettingsInteractive; Pause-Tq }
-                { $_ -match '^(?i)b$' } { Install-Alias; Pause-Tq }
+                '9' { Open-AdminUi -Config $config; Pause-Tc }
+                { $_ -match '^(?i)a$' } { Edit-SettingsInteractive -Config $config; Pause-Tc }
+                { $_ -match '^(?i)p$' } { Edit-ProxySettingsInteractive; Pause-Tc }
+                { $_ -match '^(?i)b$' } { Install-Alias; Pause-Tc }
                 { $_ -match '^(?i)d$' } { Show-AccessPolicyMenu }
                 { $_ -match '^(?i)e$' } { Show-AgentSourceMenu -Config $config }
                 { $_ -match '^(?i)c$' } { Show-CommandPolicyMenu -Config $config }
@@ -2307,11 +2307,11 @@ function Show-MainMenu {
                 'r' { continue }
                 'h' { Show-MenuHelp -Section 'main' }
                 '0' { return }
-                default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tq }
+                default { Write-Host '无效选择。' -ForegroundColor Yellow; Pause-Tc }
             }
         } catch {
             Write-Host "操作失败：$($_.Exception.Message)" -ForegroundColor Red
-            Pause-Tq
+            Pause-Tc
         }
     }
 }

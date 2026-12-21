@@ -18,7 +18,8 @@ function Show-MediaMenu {
             "附件允许主机：$($state.attachments.hosts -join ', ')",
             "专用代理（仅 clash_proxy）：$proxyLabel · 不修改系统 DNS",
             '导出/附件为实验能力；当前运行配置请核对 workspace_info.media。',
-            '图片源/附件 32 MiB · 导出 4 MiB · 结果 15 分钟；保存后重启。'
+            "图片默认 $($state.image_limits.defaults.seconds) 秒 · 源 $($state.image_limits.defaults.source_bytes) bytes · 上限 $($state.image_limits.maximum.seconds) 秒",
+            '图片预算可按次覆盖；部署上限在本机管理。导出 4 MiB，附件 32 MiB。'
         )
         $menu=Read-LauncherMenuChoice -Page media -Status $status -TextOnly ([ref]$textOnly)
         $choice=$menu.Choice
@@ -27,6 +28,15 @@ function Show-MediaMenu {
         try {
             $arguments=$null
             switch ($choice) {
+                '4' {
+                    $group=(Read-Host 'defaults 默认值 / maximum 部署上限').Trim()
+                    if ($group -notin @('defaults','maximum')) { throw '请选择 defaults 或 maximum。' }
+                    $field=(Read-Host 'seconds 秒 / source_bytes 源字节 / pixels 像素 / preview_bytes 预览字节 / original_bytes 原图字节 / edge 最长边').Trim()
+                    if ($field -notin @('seconds','source_bytes','pixels','preview_bytes','original_bytes','edge')) { throw '未知预算项。' }
+                    $number=(Read-Host '新的正数值（字节单位为 bytes）').Trim() | ConvertFrom-Json
+                    $patch=@{}; $patch[$group]=@{}; $patch[$group][$field]=$number
+                    $arguments=@('image-limits', ($patch | ConvertTo-Json -Compress -Depth 5))
+                }
                 '1' { $arguments=@('images', (Read-Host '图片工具 on / off').Trim().ToLowerInvariant()) }
                 '2' {
                     Write-Host '实验导出：准备链接不代表用户已下载；每次读取重新核对权限与 hash。' -ForegroundColor DarkGray
@@ -38,7 +48,7 @@ function Show-MediaMenu {
                     $arguments=@('attachments', $mode)
                     if ($mode -in @('direct','clash_proxy')) {
                         $hosts=(Read-Host '允许主机（逗号分隔；不要输入 URL、签名或 API Key）') -split ','
-                        if (-not ($hosts | Where-Object { $_.Trim() })) { throw '附件下载必须明确填写至少一个允许主机。' }
+                        if (-not ($hosts | Where-Object { $_.Trim() })) { $hosts=@($state.attachments.hosts) }
                         foreach ($hostName in $hosts) { if ($hostName.Trim()) { $arguments+=@('--host',$hostName.Trim()) } }
                     }
                     if ($mode -eq 'clash_proxy') {
@@ -52,6 +62,6 @@ function Show-MediaMenu {
                 Write-Host '已校验并保存 next_start 配置；已有实例未改变，重启后生效。' -ForegroundColor Green
             }
         } catch { Write-Host $_.Exception.Message -ForegroundColor Red }
-        Pause-Tq
+        Pause-Tc
     }
 }

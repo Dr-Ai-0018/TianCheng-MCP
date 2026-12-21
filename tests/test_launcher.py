@@ -425,7 +425,7 @@ def test_rich_proxy_invalid_mode_waits_once_and_does_not_save(tmp_path: Path) ->
         "function Test-TuiConsole { return $true }\n"
         "function Read-TuiChoice { $script:Selections++; if ($script:Selections -eq 1) { return '4' }; return '0' }\n"
         "function Read-Host { return 'invalid' }\n"
-        "function Pause-Tq { $script:Pauses++ }\n"
+        "function Pause-Tc { $script:Pauses++ }\n"
         "function Test-ConfiguredProxy { throw 'Unexpected network check' }\n"
         "Edit-ProxySettingsInteractive 6>$null\n"
         "@{pauses=$script:Pauses; selections=$script:Selections} | ConvertTo-Json\n",

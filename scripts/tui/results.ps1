@@ -116,5 +116,5 @@ function Show-TuiResult {
     }
     Write-Host "`n$Title" -ForegroundColor Cyan
     foreach ($line in @(Split-TuiResultLines $Lines 4096)) { Write-Host $line }
-    Pause-Tq
+    Pause-Tc
 }

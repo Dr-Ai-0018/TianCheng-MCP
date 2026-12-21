@@ -70,6 +70,6 @@ function Show-RecordsMenu {
                 if ($choice -ne '5') { $pageArgs=@($queryArgs) }
                 Show-TuiResult -Title '执行记录 / 查询结果' -Lines @($page.display_lines)
             }
-        } catch { Write-Host '执行记录操作失败；检查条件、权限及私有导出目录。运行任务未改变。' -ForegroundColor Red; Pause-Tq }
+        } catch { Write-Host '执行记录操作失败；检查条件、权限及私有导出目录。运行任务未改变。' -ForegroundColor Red; Pause-Tc }
     }
 }

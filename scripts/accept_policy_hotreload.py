@@ -345,7 +345,7 @@ async def main() -> None:
                     session.get("cwd_scope") == "access-policy",
                     session.get("cwd_scope"),
                 )
-                token = f"TQ-HOT-{tag.upper()}"
+                token = f"TC-HOT-{tag.upper()}"
                 run = await c.must(
                     "agent_run",
                     {

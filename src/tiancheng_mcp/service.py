@@ -538,8 +538,10 @@ class TianChengService:
             self.audit = AuditLogger(audit_path)
             self.audit_directory = audit_path
         self.allow_exec = allow_exec
-        self.media = MediaStore()
         self.media_settings = MediaSettings.parse(media_config)
+        budget = self.media_settings.image_limits
+        self.media = MediaStore(ttl=budget.result_ttl_seconds, max_items=budget.cache_items,
+                                max_bytes=budget.cache_bytes)
         self.artifacts = ArtifactStore()
         self.command_policy = command_policy or CommandPolicy.load(
             Path(command_policy_path) if command_policy_path else
@@ -1943,15 +1945,20 @@ class TianChengService:
             scoped.shutdown()
 
     def read_image(self, path: str, mode: ImageMode = 'preview', *, external: bool = False,
-                   grant_id: str | None = None) -> dict[str, Any]:
+                   grant_id: str | None = None, timeout_seconds=None, max_source_bytes=None,
+                   max_pixels=None, max_output_bytes=None, max_edge=None) -> dict[str, Any]:
         if not self.media_settings.images:
             raise PermissionError('Image reads are disabled in local media settings')
+        limits = self.media_settings.image_limits.resolve(mode, timeout_seconds=timeout_seconds,
+            max_source_bytes=max_source_bytes, max_pixels=max_pixels,
+            max_output_bytes=max_output_bytes, max_edge=max_edge)
         authorize = lambda: self._resolve_media_path(path, external=external, grant_id=grant_id)
         checked = authorize()
-        payload = decode_image(checked, mode, cancel=current_cancel_event())
+        payload = decode_image(checked, mode, limits=limits, cancel=current_cancel_event())
         if authorize() != checked:
             raise ValueError("Media source changed during decoding")
-        return {**self.media.add(payload, authorize), 'media': payload['metadata']}
+        payload['metadata']['effective_limits'] = self.media_settings.image_limits.values(limits)
+        return {**self.media.add(payload, authorize, limits=limits), 'media': payload['metadata']}
 
     def media_result(self, job_id: str):
         if self.jobs is None:
@@ -1974,10 +1981,14 @@ class TianChengService:
             raise PermissionError('File exports are disabled in local media settings')
         return self.artifacts.export(lambda: self._resolve_media_path(path, external=external, grant_id=grant_id))
 
-    def import_attachment(self, file: FileReference, destination: str | None = None) -> dict[str, Any]:
+    def import_attachment(self, file: FileReference, destination: str | None = None, *,
+                          expected_sha256: str | None = None, expected_size_bytes: int | None = None) -> dict[str, Any]:
         if self.media_settings.attachment_mode == 'off':
             raise PermissionError('Attachment downloads are disabled in local media settings')
         validate_reference(file)
+        expected_sha256 = self._validate_expected_sha256(expected_sha256)
+        if expected_size_bytes is not None:
+            _bounded_int(expected_size_bytes, minimum=0, maximum=32*1024*1024, label='expected_size_bytes')
         # The supplied name/MIME never chooses a filesystem path or launches a
         # parser. The caller can explicitly choose a relative destination.
         destination = destination if destination is not None else f'upload-{secrets.token_hex(12)}.bin'
@@ -1989,7 +2000,14 @@ class TianChengService:
                                    cancel=current_cancel_event(),
                                    proxy_url=self.media_settings.attachment_proxy_url
                                    if self.media_settings.attachment_mode == 'clash_proxy' else None)
-        return self._commit_attachment(destination, data)
+        if expected_size_bytes is not None and len(data) != expected_size_bytes:
+            raise ValueError('Attachment does not match expected byte count')
+        if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise ValueError('Attachment does not match expected SHA-256')
+        receipt = self._commit_attachment(destination, data)
+        receipt['integrity'] = {'size_verified': expected_size_bytes is not None,
+                                'sha256_verified': expected_sha256 is not None}
+        return receipt
 
     @coordinate_mutation('destination')
     def _commit_attachment(self, destination: str, data: bytes) -> dict[str, Any]:

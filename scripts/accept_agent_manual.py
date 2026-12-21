@@ -16,9 +16,9 @@ from mcp import Client, StdioServerParameters
 from tiancheng_mcp.cli import PROJECT_ROOT
 from tiancheng_mcp.execution_query import ExecutionQuery
 
-INNER = "printf 'TQ_B7_MANUAL\\n' > approval-marker.txt"
+INNER = "printf 'TC_B7_MANUAL\\n' > approval-marker.txt"
 COMMAND = '/bin/bash -lc "' + INNER + '"'
-CONTENT = "TQ_B7_MANUAL\n"
+CONTENT = "TC_B7_MANUAL\n"
 
 
 def assess(report):

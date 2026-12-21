@@ -6,7 +6,7 @@ from tiancheng_mcp.runtime_config import launcher_config, runtime_arguments
 
 @pytest.mark.parametrize('document', [
     [], {'exports': 'true'}, {'images': 1}, {'unexpected': True},
-    {'attachments': {'mode': 'proxy'}}, {'attachments': {'mode': 'direct'}},
+    {'attachments': {'mode': 'proxy'}}, {'attachments': {'mode': 'direct', 'hosts': []}},
     *({'attachments': {'hosts': [host]}} for host in
       ('*.example.com', 'https://example.com', '127.0.0.1', 'example.com:443', 'a..com')),
 ])
@@ -21,7 +21,7 @@ def test_settings_are_local_defaults_and_partial_merge(tmp_path):
     local = config_dir / 'launcher.local.json'
     local.write_text(json.dumps({'media': {'exports': True}}))
     config = launcher_config(tmp_path, local, {})
-    assert config['media'] == {'images': False, 'exports': True,
-        'attachments': {'mode': 'off', 'hosts': ['files.example.com']}}
+    assert config['media'] == MediaSettings.parse({'images': False, 'exports': True,
+        'attachments': {'mode': 'off', 'hosts': ['files.example.com']}}).document()
     args = runtime_arguments(config, local)
     assert json.loads(args[args.index('--media-config')+1]) == config['media']

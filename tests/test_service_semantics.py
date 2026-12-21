@@ -162,7 +162,7 @@ def test_search_shared_filters_nested_ignores_and_native_oracle(search_service, 
     for name in files:
         path = workspace / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("TQ_CONTENT\n", encoding="utf-8")
+        path.write_text("TC_CONTENT\n", encoding="utf-8")
     (workspace / ".gitignore").write_text(
         "/root-only.txt\n*.tmp\n!keep.tmp\nignored/\n!ignored/child.txt\n"
         "tree/**\n!tree/keep.txt\n\\#literal.txt\n\\!literal.txt\nspace\\ .txt\noverride.txt\n",
@@ -173,15 +173,15 @@ def test_search_shared_filters_nested_ignores_and_native_oracle(search_service, 
     (workspace / "sub/.rgignore").write_text("override.txt\n", encoding="utf-8")
     expected = {"visible.txt", "sub/root-only.txt", "keep.tmp", "sub/keep.tmp", "tree/keep.txt",
                 "sub/deep/yes.txt", ".hidden/x.txt", "override.txt"}
-    result = search_service.search_text("TQ_CONTENT", max_results=100)
+    result = search_service.search_text("TC_CONTENT", max_results=100)
     assert {item["path"] for item in result["results"]} == expected
     assert result["respect_gitignore"] is True
-    visible = search_service.search_text("TQ_CONTENT", max_results=100, include_hidden=False)
+    visible = search_service.search_text("TC_CONTENT", max_results=100, include_hidden=False)
     assert {item["path"] for item in visible["results"]} == expected - {".hidden/x.txt"}
-    all_files = search_service.search_text("TQ_CONTENT", max_results=100, respect_gitignore=False, include_internal=True)
+    all_files = search_service.search_text("TC_CONTENT", max_results=100, respect_gitignore=False, include_internal=True)
     assert {item["path"] for item in all_files["results"]} == files
-    assert not search_service.search_text("TQ_CONTENT", base_path="ignored")["results"]
-    assert not search_service.search_text("TQ_CONTENT", base_path=".hidden", include_hidden=False)["results"]
+    assert not search_service.search_text("TC_CONTENT", base_path="ignored")["results"]
+    assert not search_service.search_text("TC_CONTENT", base_path=".hidden", include_hidden=False)["results"]
     if search_service.rg_executable:
         native = subprocess.run(
             [search_service.rg_executable, "--files", "--hidden", "--no-require-git", "--glob", "!**/node_modules/**"],

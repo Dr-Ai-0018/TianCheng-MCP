@@ -2,7 +2,11 @@
 from __future__ import annotations
 import re
 from urllib.parse import urlsplit
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from .media_limits import ImageBudget
+
+# Official GPT Actions file URL example; no wildcard or automatic download enablement.
+DEFAULT_ATTACHMENT_HOSTS = ('files.oaiusercontent.com',)
 
 
 @dataclass(frozen=True)
@@ -10,21 +14,22 @@ class MediaSettings:
     images: bool = True
     exports: bool = False
     attachment_mode: str = 'off'
-    attachment_hosts: tuple[str, ...] = ()
+    attachment_hosts: tuple[str, ...] = DEFAULT_ATTACHMENT_HOSTS
     attachment_proxy_url: str | None = None
+    image_limits: ImageBudget = field(default_factory=ImageBudget)
 
     @classmethod
     def parse(cls, document=None):
         document = {} if document is None else document
-        if not isinstance(document, dict) or set(document) - {'images', 'exports', 'attachments'}:
-            raise ValueError('media must contain only images, exports and attachments')
+        if not isinstance(document, dict) or set(document) - {'images', 'exports', 'attachments', 'image_limits'}:
+            raise ValueError('media must contain only images, exports, attachments and image_limits')
         images, exports = document.get('images', True), document.get('exports', False)
         if not isinstance(images, bool) or not isinstance(exports, bool):
             raise ValueError('media images/exports must be booleans')
         attachment = document.get('attachments', {})
         if not isinstance(attachment, dict) or set(attachment) - {'mode', 'hosts', 'proxy_url'}:
             raise ValueError('media attachments must contain only mode, hosts and proxy_url')
-        mode, hosts = attachment.get('mode', 'off'), attachment.get('hosts', [])
+        mode, hosts = attachment.get('mode', 'off'), attachment.get('hosts', list(DEFAULT_ATTACHMENT_HOSTS))
         if mode not in ('off', 'direct', 'clash_proxy') or not isinstance(hosts, list) or len(hosts) > 16:
             raise ValueError('Attachment mode must be off/direct/clash_proxy, with at most 16 exact hosts')
         accepted = []
@@ -40,13 +45,15 @@ class MediaSettings:
             validate_attachment_proxy(proxy)
         if mode == 'clash_proxy' and proxy is None:
             raise ValueError('Clash attachment downloads require an explicit loopback proxy URL')
-        return cls(images, exports, mode, tuple(dict.fromkeys(accepted)), proxy)
+        return cls(images, exports, mode, tuple(dict.fromkeys(accepted)), proxy,
+                   ImageBudget.parse(document.get('image_limits')))
 
     def document(self):
         attachment = {'mode': self.attachment_mode, 'hosts': list(self.attachment_hosts)}
         if self.attachment_proxy_url is not None:
             attachment['proxy_url'] = self.attachment_proxy_url
-        return {'images': self.images, 'exports': self.exports, 'attachments': attachment}
+        return {'images': self.images, 'exports': self.exports, 'attachments': attachment,
+                'image_limits': self.image_limits.document()}
 
 
 def validate_attachment_proxy(value: str) -> tuple[str, int]:

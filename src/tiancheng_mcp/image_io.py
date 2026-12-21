@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Literal
 
 from .jobs import JobCancelled
+from .worker_io import communicate_worker
 
 ImageMode = Literal['preview', 'original', 'metadata']
 _FORMATS = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp'}
@@ -129,7 +130,6 @@ def read_image(path: Path, mode: ImageMode = 'preview', *, limits: ImageLimits =
     while not _SLOTS.acquire(timeout=0.05):
         check()
     child = None
-    transfer = None
     try:
         check()
         data = bounded_file_read(path, limits.source_bytes)
@@ -140,30 +140,7 @@ def read_image(path: Path, mode: ImageMode = 'preview', *, limits: ImageLimits =
                                  env={name: value for name, value in os.environ.items()
                                       if name.upper() in {'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'}},
                                  creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        completed = threading.Event()
-        output = b''
-        communication_error = None
-
-        def communicate() -> None:
-            nonlocal output, communication_error
-            try:
-                # One owner sends all input and drains output. On POSIX,
-                # retrying communicate(input=None) after a short timeout can
-                # leave partially written stdin permanently unregistered.
-                output, _ = child.communicate(input=data)
-            except BaseException as exc:
-                communication_error = exc
-            finally:
-                completed.set()
-
-        transfer = threading.Thread(target=communicate, name='tiancheng-image-io')
-        transfer.start()
-        while not completed.wait(timeout=0.05):
-            check()
-        check()
-        transfer.join()
-        if communication_error is not None:
-            raise communication_error
+        output, _ = communicate_worker(child, data, check)
         if len(output) > limits.json_bytes:
             raise ValueError('Image response exceeds JSON byte limit')
         if child.returncode != 0:
@@ -180,10 +157,6 @@ def read_image(path: Path, mode: ImageMode = 'preview', *, limits: ImageLimits =
                         child.kill()
                     except ProcessLookupError:
                         pass  # The worker exited between poll and kill.
-                if transfer is not None and transfer.ident is not None:
-                    # Killing the worker unblocks input/output. Never start a
-                    # second communicate call concurrently with its owner.
-                    transfer.join()
                 child.wait()
                 for stream in (child.stdin, child.stdout):
                     if stream is not None:
